@@ -9,6 +9,11 @@ from modules.config import QUICK_GA, RESULTS, GAConfig, Weights
 
 
 def main():
+    if len(sys.argv) == 1:
+        from modules.gui.window import launch
+        launch()
+        return
+
     parser = argparse.ArgumentParser(description="Benchmark static laboratory reservation schedules.")
     parser.add_argument("--mode", choices=("quick", "comprehensive"), default="quick")
     parser.add_argument("--seed", type=int, default=171)

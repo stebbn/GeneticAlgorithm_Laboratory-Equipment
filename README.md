@@ -18,8 +18,14 @@ Gantt charts display planned machine time. The fitness plot tracks the best and 
 
 Each comparison uses the same requests and held-out scenarios for all three methods.
 
-Use `python app.py --mode quick` for the short benchmark or `--mode comprehensive` for the full grid.
-
 The quick-run tables and charts are in `results/quick/`.
 
 The full experiment outputs are in `results/comprehensive/`.
+
+Run controls distinguish algorithm experiments from correctness checks.
+
+The desktop window runs experiments in the background and displays progress.
+
+Launch the desktop with `python main.py`. Pass `--mode quick` for the terminal benchmark.
+
+The workspace tests check CSV validation and named result exports.
