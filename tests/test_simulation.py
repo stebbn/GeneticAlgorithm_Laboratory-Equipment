@@ -3,9 +3,9 @@ import unittest
 import numpy as np
 
 from modules.config import Weights
-from modules.models import Lab, Request
-from modules.scheduler import decode
-from modules.simulation import Scenarios, sample_scenarios, simulate
+from modules.scheduling.models import Lab, Request
+from modules.scheduling.scheduler import decode
+from modules.scheduling.simulation import Scenarios, sample_scenarios, simulate
 
 
 class SimulationTests(unittest.TestCase):

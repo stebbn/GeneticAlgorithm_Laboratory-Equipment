@@ -1,7 +1,7 @@
 import unittest
 
-from modules.models import Lab, Machine, Request
-from modules.scheduler import decode, fcfs_order
+from modules.scheduling.models import Lab, Machine, Request
+from modules.scheduling.scheduler import decode, fcfs_order
 
 
 class SchedulerTests(unittest.TestCase):

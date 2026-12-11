@@ -14,9 +14,12 @@ class GAConfig:
     population_size: int = 30
     generations: int = 50
     tournament_size: int = 3
+
     crossover_rate: float = 0.8
     mutation_rate: float = 0.1
+
     elite_count: int = 1
+
     monte_carlo_runs: int = 40
 
 
@@ -27,6 +30,7 @@ CAPACITIES = {
 
 # Synthetic scenario settings: show probability range, overrun probability range.
 DISRUPTIONS = {
+    # ( (showup_min, showup_high), (overrun_min, overrun_high) )
     "low": ((0.94, 0.99), (0.03, 0.12)),
     "moderate": ((0.80, 0.95), (0.15, 0.35)),
     "high": ((0.60, 0.85), (0.35, 0.65)),

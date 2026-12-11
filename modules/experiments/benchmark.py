@@ -16,12 +16,12 @@ from modules.config import (
     GAConfig,
     Weights,
 )
-from modules.dataset import generate_requests
-from modules.genetic_algorithm import optimize
-from modules.models import Lab
-from modules.reporting import METHODS, save_timetable, summarize
-from modules.scheduler import decode, fcfs_order
-from modules.simulation import sample_scenarios, simulate
+from modules.experiments.dataset import generate_requests
+from modules.scheduling.genetic_algorithm import optimize
+from modules.scheduling.models import Lab
+from modules.experiments.reporting import METHODS, save_timetable, summarize
+from modules.scheduling.scheduler import decode, fcfs_order
+from modules.scheduling.simulation import sample_scenarios, simulate
 
 
 def run_benchmark(
@@ -36,7 +36,7 @@ def run_benchmark(
     custom=None,
     progress=print,
 ):
-    from modules.visualization import save_charts
+    from modules.experiments.visualization import save_charts
 
     if repetitions < 1 or testing_runs < 1:
         raise ValueError("Repetitions and testing runs must be positive")

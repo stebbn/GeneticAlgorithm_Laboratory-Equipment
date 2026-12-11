@@ -5,8 +5,8 @@ from tempfile import TemporaryDirectory
 
 from modules.gui.data_tab import parse_requests, request_csv
 from modules.gui.results_tab import destination, export_run
-from modules.models import Lab, Request
-from modules.scheduler import decode
+from modules.scheduling.models import Lab, Request
+from modules.scheduling.scheduler import decode
 
 
 class WorkspaceTests(unittest.TestCase):

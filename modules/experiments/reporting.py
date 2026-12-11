@@ -3,7 +3,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from modules.models import Schedule
+from modules.scheduling.models import Schedule
 
 METHODS = ("FCFS", "Buffered FCFS", "GA")
 CONDITIONS = ["requests", "capacity", "disruption"]

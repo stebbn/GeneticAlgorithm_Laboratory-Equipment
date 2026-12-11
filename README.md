@@ -25,13 +25,13 @@ Edit `CAPACITIES` and `DISRUPTIONS` in `modules/config.py` to configure machine 
 
 ## Desktop workflow
 
-Launch `python main.py` with the project dependencies installed. The Data tab opens with a synthetic dataset. Edit the CSV rows directly, enter machine counts and lab hours, or import your own CSV using the displayed header. Generate replaces the editor contents using the request count and seed.
+Launch `python main.py` with the project dependencies installed. The Data tab opens with a synthetic dataset. Edit cells directly in the reservation table, enter machine counts and lab hours, or open a CSV. Use Delete beside a request to remove it and Add row at the bottom to create one. Generate replaces the table rows using the request count and seed.
 
 Choose Custom dataset in Run to compare all three schedulers on your edited requests. Quick and Comprehensive use generated datasets and preset capacities. Select a correctness-test group to inspect individual pass/fail outcomes. A run captures the current inputs when you press Run.
 
 In Results, choose a table, chart, or test log. Trial folders use zero-based trial numbers matching trials.csv. The summary charts aggregate all trials, and the Gantt and fitness plots show trial 000. Select Export results, enter a folder name, and confirm its destination under results/. Export before closing the app to keep the session output.
 
-The source lives in modules/, desktop views in modules/gui/, and automated checks in tests/. See [Research methodology](docs/research.md) for assumptions, metrics, and computational complexity.
+Scheduling logic lives in `modules/scheduling/`, benchmark and reporting code in `modules/experiments/`, and desktop views in `modules/gui/`. Shared settings are in `modules/config.py`, and automated checks are in `tests/`. See [Research methodology](docs/research.md) for assumptions, metrics, and computational complexity.
 
 ## Generated files
 

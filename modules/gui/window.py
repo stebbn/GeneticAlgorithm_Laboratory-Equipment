@@ -63,6 +63,7 @@ class Window:
         self.root = root
         root.title("Laboratory reservation scheduler")
         root.geometry("1040x680")
+
         self.temp = TemporaryDirectory()
         self.events = Queue()
         self.count = 0
@@ -72,6 +73,7 @@ class Window:
         self.data = DataTab(self.tabs)
         self.run = RunTab(self.tabs, self.start)
         self.results = ResultsTab(self.tabs)
+
         for tab, label in [
             (self.data, "Data"),
             (self.run, "Run"),
@@ -93,12 +95,14 @@ class Window:
 
     def start(self):
         mode = self.run.mode.get()
+
         try:
             custom = self.data.snapshot() if mode == "Custom dataset" else None
             options = {} if mode in TESTS else self.run.options()
         except (ValueError, csv.Error) as error:
             messagebox.showerror("Run settings", str(error))
             return
+
         self.count += 1
         directory = Path(self.temp.name) / str(self.count)
         directory.mkdir()
@@ -111,7 +115,7 @@ class Window:
                 if mode in TESTS:
                     run_checks(mode, directory)
                 else:
-                    from modules.benchmark import run_benchmark
+                    from modules.experiments.benchmark import run_benchmark
 
                     run_benchmark(
                         directory,

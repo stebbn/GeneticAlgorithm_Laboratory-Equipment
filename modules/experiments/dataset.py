@@ -1,7 +1,7 @@
 import numpy as np
 
 from modules.config import DEADLINES
-from modules.models import Request
+from modules.scheduling.models import Request
 
 
 def generate_requests(

@@ -3,7 +3,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from modules.config import Weights
-from modules.models import Lab, Request, Schedule
+from modules.scheduling.models import Lab, Request, Schedule
 
 
 @dataclass(frozen=True)

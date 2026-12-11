@@ -1,7 +1,7 @@
 from collections import defaultdict
 from heapq import heapify, heappop, heappush
 
-from modules.models import Lab, Request, Reservation, Schedule
+from modules.scheduling.models import Lab, Request, Reservation, Schedule
 
 
 def fcfs_order(requests: tuple[Request, ...]) -> tuple[int, ...]:

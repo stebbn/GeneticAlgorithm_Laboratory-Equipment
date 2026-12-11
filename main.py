@@ -67,7 +67,7 @@ def main():
     )
     output = args.output or RESULTS / args.mode
 
-    from modules.benchmark import run_benchmark
+    from modules.experiments.benchmark import run_benchmark
 
     comparison = run_benchmark(
         output, args.seed, repetitions, testing_runs, config, weights, quick=quick
