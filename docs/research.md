@@ -4,6 +4,8 @@ The decoder takes a permutation of request IDs. It chooses the earliest availabl
 
 Each simulated day samples attendance and overrun outcomes by request ID. An overrun adds a uniformly sampled 10–40% to the estimate. Attending jobs start at the later of their booked start or the machine's actual availability. A no-show leaves its slot unused. A job that would start at closing contributes no runtime. A job running at closing contributes only the productive minutes before closing and counts as incomplete. Finishing exactly at closing or at the academic deadline meets that limit.
 
+A GA run uses one training scenario set for all chromosomes. The population starts with the FCFS order and random permutations. Elitism preserves the best training score across generations. Evaluation uses a separate scenario set shared by all three methods in the trial. Compare the GA with buffered FCFS to study the effect of ordering under a common buffer policy, and compare the two FCFS methods to study the effect of buffers.
+
 Fitness is the mean across simulated days of `alpha * U + beta * D - gamma * W - delta * I`. Each weight defaults to 0.25.
 
 | Term | Calculation and purpose |
