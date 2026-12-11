@@ -18,16 +18,17 @@
     "gamma": 0.25,
     "delta": 0.25
   },
+  "lab_minutes": 480,
+  "request_counts": [
+    20,
+    40,
+    60
+  ],
   "capacity_counts": {
     "limited": {
       "Printer": 2,
       "Microscope": 1,
       "Workstation": 1
-    },
-    "expanded": {
-      "Printer": 3,
-      "Microscope": 2,
-      "Workstation": 2
     }
   },
   "disruption_probability_ranges": {
@@ -62,14 +63,8 @@
       ]
     ]
   },
-  "lab_minutes": 480,
   "deadline_range": [
     90,
     480
-  ],
-  "request_counts": [
-    20,
-    40,
-    60
   ]
 }

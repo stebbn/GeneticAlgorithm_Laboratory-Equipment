@@ -24,6 +24,7 @@ CAPACITIES = {
     "limited": {"Printer": 2, "Microscope": 1, "Workstation": 1},
     "expanded": {"Printer": 3, "Microscope": 2, "Workstation": 2},
 }
+
 # Synthetic scenario settings: show probability range, overrun probability range.
 DISRUPTIONS = {
     "low": ((0.94, 0.99), (0.03, 0.12)),

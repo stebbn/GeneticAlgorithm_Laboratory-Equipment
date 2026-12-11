@@ -2,10 +2,10 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from modules.models import Lab, Request, Schedule
-from modules.simulation import Scenarios, simulate
-from modules.scheduler import decode, fcfs_order
 from modules.config import GAConfig, Weights
+from modules.models import Lab, Request, Schedule
+from modules.scheduler import decode, fcfs_order
+from modules.simulation import Scenarios, simulate
 
 
 def order_crossover(

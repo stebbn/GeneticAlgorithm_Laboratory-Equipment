@@ -1,0 +1,21 @@
+Request ID,Equipment,Machine,Start,End,Buffer,Urgency,Deadline
+1,Microscope,Microscope-01,0,55,2,4,220
+4,Microscope,Microscope-01,57,115,2,1,447
+5,Microscope,Microscope-01,117,183,4,1,191
+9,Microscope,Microscope-01,187,221,2,3,347
+10,Microscope,Microscope-01,223,261,3,4,463
+11,Microscope,Microscope-01,264,317,4,4,379
+14,Microscope,Microscope-01,321,403,5,5,356
+6,Printer,Printer-01,0,51,3,2,266
+13,Printer,Printer-01,54,144,5,1,429
+20,Printer,Printer-01,149,214,3,5,393
+12,Printer,Printer-02,0,52,2,4,335
+17,Printer,Printer-02,54,86,2,3,360
+18,Printer,Printer-02,88,162,6,5,104
+2,Workstation,Workstation-01,0,71,4,4,425
+3,Workstation,Workstation-01,75,107,2,4,417
+7,Workstation,Workstation-01,109,162,3,5,423
+8,Workstation,Workstation-01,165,204,3,3,357
+15,Workstation,Workstation-01,207,275,6,3,396
+16,Workstation,Workstation-01,281,374,6,3,399
+19,Workstation,Workstation-01,380,456,4,2,106

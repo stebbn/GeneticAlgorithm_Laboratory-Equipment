@@ -1,0 +1,15 @@
+Request ID,Equipment,Duration,Urgency,Deadline
+3,Microscope,81,5,163
+15,Microscope,99,5,469
+6,Microscope,103,1,198
+33,Microscope,103,5,430
+5,Microscope,99,4,280
+16,Microscope,70,4,429
+17,Microscope,90,3,408
+37,Microscope,72,1,404
+2,Microscope,52,3,396
+30,Workstation,77,5,202
+26,Microscope,86,4,342
+18,Workstation,83,3,217
+40,Microscope,100,3,329
+20,Workstation,61,1,172

@@ -1,5 +1,6 @@
-from modules.config import LAB_MINUTES
 from dataclasses import dataclass
+
+from modules.config import LAB_MINUTES
 
 
 @dataclass(frozen=True)

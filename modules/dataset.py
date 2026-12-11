@@ -1,6 +1,6 @@
-from modules.config import DEADLINES
 import numpy as np
 
+from modules.config import DEADLINES
 from modules.models import Request
 
 
