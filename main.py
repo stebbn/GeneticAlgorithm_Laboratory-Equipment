@@ -9,6 +9,12 @@ from modules.config import QUICK_GA, RESULTS, GAConfig, Weights
 
 
 def main():
+    if sys.prefix == sys.base_prefix:
+        project = Path(__file__).resolve().parent
+        interpreter = project / ".venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+        if interpreter.is_file():
+            raise SystemExit(subprocess.call([str(interpreter), str(project / "main.py"), *sys.argv[1:]]))
+
     if len(sys.argv) == 1:
         from modules.gui.window import launch
         launch()
