@@ -11,3 +11,11 @@ Generate synthetic requests with a fixed seed to reproduce the same workload.
 FCFS processes submission order and breaks ties by request ID.
 
 Run the scheduling checks with `python -m unittest discover -s tests`.
+
+Timetable CSVs list planned reservations and unscheduled requests separately.
+
+Gantt charts display planned machine time. The fitness plot tracks the best and mean training score.
+
+Each comparison uses the same requests and held-out scenarios for all three methods.
+
+Use `python app.py --mode quick` for the short benchmark or `--mode comprehensive` for the full grid.
