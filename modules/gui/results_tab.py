@@ -1,17 +1,12 @@
 import csv
-import json
 import re
 import shutil
 import tkinter as tk
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from tkinter import filedialog, messagebox, ttk
-from uuid import uuid4
 
 from modules.experiments.exports import load_json
-from modules.experiments.sessions import snapshot
-from modules.scheduling.live_day import LiveDay
-from modules.scheduling.models import Lab
 
 from .table import Table
 
@@ -180,37 +175,13 @@ class ResultsTab(ttk.Frame):
             return
         folder = Path(path)
         if not (folder / "policy_metrics.csv").is_file():
-            # Import earlier rolling JSON runs using the archived per-request truth.
-            if (folder / "arrivals.json").is_file():
-                from modules.config import GAConfig
-                from modules.scheduling.rolling import Arrival
-
-                def legacy():
-                    cfg = json.loads(load_json(folder / "configuration.json"))
-                    trace = [
-                        (Arrival(**a["request"]), a["actual_minutes"])
-                        for a in json.loads(load_json(folder / "arrivals.json"))
-                    ]
-                    lab = Lab.from_counts(
-                        cfg["machines"], cfg["closing"] - cfg["opening"]
-                    )
-                    day = LiveDay(
-                        lab,
-                        cfg["opening"],
-                        cfg["seed"],
-                        "GA",
-                        GAConfig(**cfg["ga"]),
-                        trace,
-                    )
-                    day.advance(day.closing)
-                    return [snapshot(day, uuid4().hex, len(trace))]
-
-                self.workspace.submit(legacy)
-            else:
-                messagebox.showerror(
-                    "Open run", "Choose a rolling research run directory."
-                )
+            messagebox.showerror(
+                "Open run", "Choose a folder containing policy_metrics.csv."
+            )
             return
+        self.load_run(folder)
+
+    def load_run(self, folder):
         self.workspace.result = folder
         self.file.set(
             "comparison.csv"
@@ -224,7 +195,7 @@ class ResultsTab(ttk.Frame):
             paths = sorted(self.workspace.result.glob("*/session.json"))
             if paths:
                 self.workspace.submit(
-                    lambda: (json.loads(load_json(p)) for p in paths), days=len(paths)
+                    lambda: (load_json(p) for p in paths), days=len(paths)
                 )
 
     def export_results(self):

@@ -41,13 +41,12 @@ class ResearchWindow:
         self.tabs.add(self.results, text="Results")
         self.live.on_change = self.changed
         self.changed(self.live)
-        self.tabs.bind(
-            "<<NotebookTabChanged>>",
-            lambda _: (
-                self.log.show_log() if self.tabs.select() == str(self.log) else None
-            ),
-        )
+        self.tabs.bind("<<NotebookTabChanged>>", self.refresh_log)
         root.protocol("WM_DELETE_WINDOW", self.close)
+
+    def refresh_log(self, event):
+        if self.tabs.select() == str(self.log):
+            self.log.show_log()
 
     @property
     def current_path(self):
@@ -120,13 +119,7 @@ class ResearchWindow:
         self.exp.progress.stop()
         self.exp.progress.configure(mode="determinate", value=0)
         try:
-            self.result = self.future.result()
-            self.results.file.set(
-                "comparison.csv"
-                if (self.result / "comparison.csv").exists()
-                else "policy_metrics.csv"
-            )
-            self.results.show_results()
+            self.results.load_run(self.future.result())
             self.tabs.select(self.results)
             self.exp.progress.configure(value=100)
             self.exp.status.set("100% complete. Comparison saved.")

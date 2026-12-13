@@ -1,17 +1,15 @@
-import json
 import tkinter as tk
 from dataclasses import replace
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
-from modules.config import QUICK_GA
+from modules.config import DEFAULT_GA, DURATION_CHANGE, LAB_MINUTES
 from modules.experiments.exports import load_json
 from modules.experiments.study import SCENARIOS
 from modules.experiments.study import records as study_records
 from modules.experiments.workloads import PROFILES
 from modules.scheduling.models import validate_service
-from modules.scheduling.scheduler import QUEUE_POLICIES
-
+from modules.scheduling.projection import POLICIES
 
 WORKLOAD_HELP = {
     "uniform": "Requests arrive throughout the day with a range of durations.",
@@ -49,34 +47,29 @@ class ExperimentsTab(ttk.Frame):
         ttk.Label(
             form,
             text="Each policy gets the same arrivals and actual service times. "
-            "Equipment and opening hours come from Live Queue.",
+            "Equipment, preparation and hours come from the active live day.",
             wraplength=820,
         ).grid(row=0, columnspan=3, sticky="w", pady=(0, 10))
-        self.inputs = []
-        for i, (label, value) in enumerate(
-            (
-                ("Starting seed", "171"),
-                ("Days per condition", "30"),
-                ("Base arrivals per day", "40"),
-            ),
-            start=1,
-        ):
-            ttk.Label(form, text=label).grid(row=i, column=0, sticky="w")
-            var = tk.StringVar(value=value)
-            ttk.Entry(form, textvariable=var, width=10).grid(row=i, column=1)
-            self.inputs.append(var)
         self.settings = {}
+        weights = (
+            DEFAULT_GA.wait_weight,
+            DEFAULT_GA.starvation_weight,
+            DEFAULT_GA.incomplete_weight,
+        )
         for row, (key, value) in enumerate(
             (
+                ("Starting seed", 171),
+                ("Days per condition", 30),
+                ("Base arrivals per day", 40),
                 ("Workload", "uniform"),
-                ("Threshold", 120),
-                ("Weights", "0.45 0.35 0.20"),
-                ("Aging constant", 60),
-                ("Population", 10),
-                ("Generations", 8),
-                ("MC samples", 12),
+                ("Threshold", DEFAULT_GA.prolonged_threshold(LAB_MINUTES)),
+                ("Weights", " ".join(f"{w:.2f}" for w in weights)),
+                ("Aging constant", DEFAULT_GA.aging_constant),
+                ("Population", DEFAULT_GA.population_size),
+                ("Evaluation budget", DEFAULT_GA.evaluation_budget),
+                ("MC samples", DEFAULT_GA.monte_carlo_runs),
             ),
-            4,
+            1,
         ):
             ttk.Label(form, text=key).grid(row=row, column=0, sticky="w")
             variable = tk.StringVar(value=value)
@@ -86,14 +79,16 @@ class ExperimentsTab(ttk.Frame):
                     form, values=SCENARIOS, textvariable=variable, state="readonly"
                 )
                 if key == "Workload"
-                else ttk.Entry(form, textvariable=variable, width=42)
+                else ttk.Entry(
+                    form, textvariable=variable, width=10 if row <= 3 else 42
+                )
             )
             widget.grid(row=row, column=1, sticky="w")
         ttk.Label(form, text="Policies").grid(row=11, column=0, sticky="w")
         choices = ttk.Frame(form)
         choices.grid(row=11, column=1, sticky="w", pady=4)
         self.policy_checks = {}
-        for index, policy in enumerate(QUEUE_POLICIES):
+        for index, policy in enumerate(POLICIES):
             checked = tk.BooleanVar(value=True)
             self.policy_checks[policy] = checked
             ttk.Checkbutton(choices, text=policy, variable=checked).grid(
@@ -110,7 +105,7 @@ class ExperimentsTab(ttk.Frame):
             "Weights for mean wait, excess wait and incompletion, in order. They must sum to 1.",
             "In minutes. Smaller values give older requests more priority in Aging-SPT.",
             "Number of candidate queue orders in each GA generation.",
-            "Number of times the GA breeds a new population.",
+            "Unique orders per equipment group for GA and Random.",
             "Monte Carlo trials per candidate to account for uncertain service times.",
             "Check the policies to include in new experiments. Select at least one.",
         ]
@@ -154,7 +149,7 @@ class ExperimentsTab(ttk.Frame):
             )
         ttk.Label(
             service,
-            text="Use fractions. Blank late bounds use workload defaults. Legacy draws a late probability per request.",
+            text="Use fractions. Blank late bounds use workload defaults.",
         ).grid(row=2, columnspan=7, sticky="w")
         selector.bind("<<ComboboxSelected>>", self.load_profile)
         self.load_profile()
@@ -179,7 +174,7 @@ class ExperimentsTab(ttk.Frame):
                 row=row, column=1, columnspan=2, sticky="w", padx=10
             )
         for variable in (
-            self.inputs[1],
+            self.settings["Days per condition"],
             self.settings["Workload"],
             *self.policy_checks.values(),
         ):
@@ -193,7 +188,7 @@ class ExperimentsTab(ttk.Frame):
     def load_profile(self, event=None):
         early, late = PROFILES[self.profile.get()]
         for field, value in zip(
-            self.service_fields, (early, late, 0.1, 0.4, None, None)
+            self.service_fields, (early, late, *DURATION_CHANGE, None, None)
         ):
             field.set("" if value is None else str(value))
 
@@ -203,19 +198,17 @@ class ExperimentsTab(ttk.Frame):
             v.get().strip() for v in self.service_fields
         ]
         early = float(early)
-        late = None if profile == "legacy" and not late else float(late)
+        late = float(late)
         reduction = (float(low), float(high))
         magnitude = (float(minimum), float(maximum)) if minimum or maximum else None
-        validate_service(
-            early, 0.85 if late is None else late, reduction, magnitude or (0.1, 0.4)
-        )
-        return dict(
-            profile=profile,
-            early_probability=early,
-            probability=late,
-            reduction=reduction,
-            magnitude=magnitude,
-        )
+        validate_service(early, late, reduction, magnitude or DURATION_CHANGE)
+        return {
+            "profile": profile,
+            "early_probability": early,
+            "probability": late,
+            "reduction": reduction,
+            "magnitude": magnitude,
+        }
 
     def selected_policies(self):
         return [name for name, checked in self.policy_checks.items() if checked.get()]
@@ -225,7 +218,7 @@ class ExperimentsTab(ttk.Frame):
         self.workload_help.set(WORKLOAD_HELP[workload])
         policies = self.selected_policies()
         try:
-            days = int(self.inputs[1].get())
+            days = int(self.settings["Days per condition"].get())
         except ValueError:
             days = 0
         for summary, name, count in (
@@ -254,7 +247,7 @@ class ExperimentsTab(ttk.Frame):
 
     def compare_saved(self, path):
         try:
-            record = json.loads(load_json(path))
+            record = load_json(path)
             complete = record["status"] == "complete"
         except (OSError, ValueError, TypeError, KeyError) as exc:
             messagebox.showerror("Saved day", f"Could not read the session: {exc}")
@@ -268,27 +261,25 @@ class ExperimentsTab(ttk.Frame):
 
     def generate(self, controlled=False):
         try:
-            seed, repetitions, count = (int(v.get()) for v in self.inputs)
+            settings = {k: v.get() for k, v in self.settings.items()}
+            seed = int(settings["Starting seed"])
+            repetitions = int(settings["Days per condition"])
+            count = int(settings["Base arrivals per day"])
             if min(seed, count) < 0 or repetitions < 1:
                 raise ValueError(
                     "Use nonnegative seeds and arrivals and at least one day"
                 )
-        except ValueError as exc:
-            messagebox.showerror("Experiment settings", str(exc))
-            return
-        try:
             options = self.service_options()
-            settings = {k: v.get() for k, v in self.settings.items()}
             w, s, i = map(float, settings["Weights"].split())
             config = replace(
-                QUICK_GA,
+                DEFAULT_GA,
                 threshold=float(settings["Threshold"]),
                 wait_weight=w,
                 starvation_weight=s,
                 incomplete_weight=i,
                 aging_constant=float(settings["Aging constant"]),
                 population_size=int(settings["Population"]),
-                generations=int(settings["Generations"]),
+                evaluation_budget=int(settings["Evaluation budget"]),
                 monte_carlo_runs=int(settings["MC samples"]),
             )
             policies = self.selected_policies()
@@ -299,6 +290,7 @@ class ExperimentsTab(ttk.Frame):
                 self.workspace.day.lab.minutes,
                 self.workspace.record["machines"].copy(),
             )
+            preparation = self.workspace.live.preparation_mode
             opening = self.workspace.record["opening"]
             config.prolonged_threshold(horizon)
         except ValueError as exc:
@@ -315,6 +307,7 @@ class ExperimentsTab(ttk.Frame):
                 horizon=horizon,
                 machines=machines,
                 opening=opening,
+                preparation=preparation,
                 **options,
             ),
             days=len(patterns) * repetitions,

@@ -1,12 +1,21 @@
 import tkinter as tk
 from tkinter import messagebox, ttk
 
-from modules.config import CAPACITIES
-from modules.experiments.workloads import clock_minutes, workload
-from modules.gui.live_gantt import LiveGantt, clock_text
+from modules.config import DEFAULT_MACHINES
+from modules.experiments.sessions import hhmm
+from modules.experiments.workloads import workload
+from modules.gui.live_gantt import LiveGantt
 from modules.scheduling.live_day import LiveDay
 from modules.scheduling.models import Lab, QueueRequest
-from modules.scheduling.scheduler import QUEUE_POLICIES
+from modules.scheduling.preparation import preparation_rules
+from modules.scheduling.projection import POLICIES
+
+
+def clock_minutes(value):
+    hours, minutes = map(int, value.split(":"))
+    if not (0 <= hours < 24 and 0 <= minutes < 60):
+        raise ValueError("Enter a time as HH:MM")
+    return hours * 60 + minutes
 
 
 class LiveTab(ttk.Frame):
@@ -28,7 +37,7 @@ class LiveTab(ttk.Frame):
         self.opening = entry(settings, "Open", "09:00", 6)
         self.closing = entry(settings, "Close", "17:00", 6)
         self.counts = {
-            k: entry(settings, k, str(v), 3) for k, v in CAPACITIES["limited"].items()
+            k: entry(settings, k, str(v), 3) for k, v in DEFAULT_MACHINES.items()
         }
         ttk.Button(settings, text="New day", command=self.new_day).pack(
             side="left", padx=6
@@ -41,6 +50,15 @@ class LiveTab(ttk.Frame):
         )
         self.seed = entry(arrivals, "Seed", "171", 8)
 
+        ttk.Label(arrivals, text="Preparation").pack(side="left", padx=5)
+        self.preparation = ttk.Combobox(
+            arrivals,
+            values=("none", "fixed", "sequence", "reset"),
+            state="readonly",
+            width=12,
+        )
+        self.preparation.set("sequence")
+        self.preparation.pack(side="left")
         controls = ttk.Frame(self)
         controls.pack(fill="x", pady=7)
         self.clock = tk.StringVar()
@@ -70,8 +88,14 @@ class LiveTab(ttk.Frame):
         form = ttk.Frame(self)
         form.pack(fill="x")
 
-        self.kind = ttk.Combobox(form, state="readonly", width=13)
+        self.kind = ttk.Combobox(form, state="readonly", width=20)
         self.kind.pack(side="left")
+        self.configuration = ttk.Combobox(
+            form, values=("UV", "Visible"), width=10, state="readonly"
+        )
+        self.configuration.set("UV")
+        self.configuration.pack(side="left", padx=5)
+        self.kind.bind("<<ComboboxSelected>>", self.update_configuration)
         self.duration = entry(form, "Estimated use (min)", "30", 5)
         ttk.Button(form, text="Join queue", command=self.join).pack(side="left", padx=6)
         self.tables = []
@@ -95,7 +119,7 @@ class LiveTab(ttk.Frame):
             "<Configure>", lambda e: canvas.configure(scrollregion=canvas.bbox("all"))
         )
         self.charts = {}
-        for policy in QUEUE_POLICIES:
+        for policy in POLICIES:
             chart = LiveGantt(stack)
             chart.pack(fill="x")
             self.charts[policy] = chart
@@ -135,6 +159,11 @@ class LiveTab(ttk.Frame):
             self.tables.append(tree)
         self.new_day()
 
+    def update_configuration(self, event=None):
+        self.configuration.configure(
+            state="readonly" if self.kind.get() == "Spectrophotometer" else "disabled"
+        )
+
     def new_day(self):
         try:
             opening, closing = map(
@@ -147,11 +176,19 @@ class LiveTab(ttk.Frame):
             if not enabled:
                 raise ValueError("Enable at least one machine")
             count, seed = int(self.random_count.get()), int(self.seed.get())
-            trace = workload(count, opening, closing, enabled, seed, queue=True)
+            trace = workload(count, opening, closing, enabled, seed)
             lab = Lab.from_counts(enabled, closing - opening)
+            mode = self.preparation.get()
             days = {
-                p: LiveDay(lab, opening, seed, p, trace=trace, queue=True)
-                for p in QUEUE_POLICIES
+                p: LiveDay(
+                    lab,
+                    opening,
+                    seed,
+                    p,
+                    trace=trace,
+                    preparation=preparation_rules(mode),
+                )
+                for p in POLICIES
             }
             day = days["GA-Fair"]
         except ValueError as exc:
@@ -169,6 +206,7 @@ class LiveTab(ttk.Frame):
             return
 
         self.pause()
+        self.preparation_mode = mode
         self.day = day
         self.days = days
         self.generated_count = count
@@ -177,6 +215,7 @@ class LiveTab(ttk.Frame):
 
         self.kind.configure(values=kinds)
         self.kind.set(kinds[0])
+        self.update_configuration()
         self.refresh()
 
     def join(self):
@@ -187,8 +226,9 @@ class LiveTab(ttk.Frame):
                 day.now,
                 self.kind.get(),
                 int(self.duration.get()),
-                0.30,
-                early_return_probability=0.20,
+                configuration=self.configuration.get()
+                if self.kind.get() == "Spectrophotometer"
+                else "default",
             )
             day.add(r)
             for simulation in self.days.values():
@@ -261,13 +301,13 @@ class LiveTab(ttk.Frame):
             if day.now == day.closing
             else ("Running" if self.timer else "Paused")
         )
-        self.clock.set(f"{clock_text(day.now)}   {state}")
+        self.clock.set(f"{hhmm(day.now)}   {state}")
         machines, requests = self.tables
 
         for tree in self.tables:
             tree.delete(*tree.get_children())
 
-        plans = {s.request.id: s for s in day.displayed_plan()}
+        plans = {s.request.id: s for s in day.preview()}
         self.gantt.update_day(day, plans.values())
         for policy, sim in self.days.items():
             chart = self.charts[policy]
@@ -282,7 +322,7 @@ class LiveTab(ttk.Frame):
                     else "   |   No arrivals"
                 )
             chart.configure(text=caption)
-            chart.update_day(sim, sim.displayed_plan())
+            chart.update_day(sim, sim.preview())
         assigned = {
             e["request"]: e["machine"] for e in day.events if e["event"] == "started"
         }
@@ -294,8 +334,16 @@ class LiveTab(ttk.Frame):
                 "end",
                 values=(
                     m.id,
-                    current[0].id if current else "Idle",
-                    clock_text(current[1]) if current else "",
+                    "Reset"
+                    if m.id in day.resets
+                    else (
+                        f"Setup #{current[0].id}"
+                        if m.id in day.preparing
+                        else current[0].id
+                    )
+                    if current
+                    else "Idle",
+                    hhmm(current[1]) if current else "",
                 ),
             )
         positions = {uid: index for index, uid in enumerate(plans, 1)}
@@ -310,6 +358,8 @@ class LiveTab(ttk.Frame):
                 if i in day.starts
                 else ("Provisional" if slot else "Waiting"),
             )
+            if i in day.setup_minutes and i not in day.starts:
+                status = "Preparing"
             age = day.starts.get(i, day.now) - r.arrival
             if i in day.waiting:
                 status = (
@@ -319,7 +369,7 @@ class LiveTab(ttk.Frame):
                     if age >= 0.8 * threshold
                     else "Waiting"
                 )
-            start = day.starts.get(i, slot.start if slot else None)
+            start = day.starts.get(i, slot.start + slot.preparation if slot else None)
 
             requests.insert(
                 "",
@@ -328,13 +378,13 @@ class LiveTab(ttk.Frame):
                 values=(
                     i,
                     r.equipment,
-                    clock_text(r.arrival),
+                    hhmm(r.arrival),
                     r.duration,
                     age,
                     positions.get(i, "No slot" if i in day.waiting else ""),
                     status,
                     assigned.get(i, slot.machine.id if slot else ""),
-                    clock_text(start) if start is not None else "",
+                    hhmm(start) if start is not None else "",
                 ),
             )
         if self.on_change:

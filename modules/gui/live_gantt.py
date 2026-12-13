@@ -1,29 +1,29 @@
 import tkinter as tk
 from tkinter import ttk
 
-from modules.scheduling.rolling import estimated_availability
+from modules.experiments.sessions import hhmm
+from modules.scheduling.monte_carlo import estimated_availability
 
-
-def clock_text(minutes):
-    return f"{minutes // 60:02}:{minutes % 60:02}"
+COLORS = {
+    "Idle": "#f2f4f6",
+    "Preparation": "#da9d32",
+    "Reset": "#9164b0",
+    "Completed": "#526578",
+    "Running": "#08745b",
+    "Estimated finish": "#a9ddcb",
+    "Provisional": "#cadcf9",
+    "Unfinished": "#a34727",
+}
 
 
 class LiveGantt(ttk.LabelFrame):
-    colors = {
-        "Completed": "#526578",
-        "Running": "#08745b",
-        "Estimated finish": "#a9ddcb",
-        "Provisional": "#cadcf9",
-        "Unfinished": "#a34727",
-    }
-
     def __init__(self, parent):
         super().__init__(parent, text="Live timetable")
         self.day = None
         self.slots = ()
         legend = ttk.Frame(self)
         legend.pack(fill="x")
-        for label, color in self.colors.items():
+        for label, color in COLORS.items():
             tk.Label(legend, background=color, width=2).pack(side="left", padx=(8, 2))
             ttk.Label(legend, text=label).pack(side="left")
         self.axis = tk.Canvas(self, height=34, highlightthickness=0, bg="white")
@@ -48,7 +48,7 @@ class LiveGantt(ttk.LabelFrame):
         c.delete("all")
         self.axis.delete("all")
         opening = day.closing - day.lab.minutes
-        left, right = 108, width - 28
+        left, right = 156, width - 28
 
         def x(minute):
             return left + (right - left) * (minute - opening) / day.lab.minutes
@@ -57,6 +57,9 @@ class LiveGantt(ttk.LabelFrame):
         height = len(lanes) * 26
         c.configure(scrollregion=(0, 0, width, height))
         for machine, y in lanes.items():
+            c.create_rectangle(
+                left, y + 4, right, y + 22, fill=COLORS["Idle"], outline=""
+            )
             c.create_text(5, y + 13, anchor="w", text=machine)
             c.create_line(left, y + 25, right, y + 25, fill="#e4e8ec")
         step = next(
@@ -77,7 +80,7 @@ class LiveGantt(ttk.LabelFrame):
             day.closing,
         ]
         for t in ticks:
-            self.axis.create_text(x(t), 24, text=clock_text(t))
+            self.axis.create_text(x(t), 24, text=hhmm(t))
             c.create_line(x(t), 0, x(t), height, fill="#e4e8ec")
 
         def bar(machine, request, start, end, state):
@@ -88,9 +91,9 @@ class LiveGantt(ttk.LabelFrame):
                 y + 4,
                 max(a + 1, b),
                 y + 22,
-                outline=self.colors[state],
+                outline=COLORS[state],
                 width=2,
-                fill=self.colors[state],
+                fill=COLORS[state],
                 tags=(state,),
             )
             palette = ("#573681", "#d7ac45", "#247b99", "#bb445e", "#318256", "#924c22")
@@ -112,6 +115,23 @@ class LiveGantt(ttk.LabelFrame):
                 c.create_text((a + b) / 2, y + 13, text=label, fill=ink)
 
         for event in day.events:
+            i = event["request"]
+            if event["event"] == "preparing":
+                bar(
+                    event["machine"],
+                    i,
+                    event["time"],
+                    day.starts.get(i, day.now),
+                    "Preparation",
+                )
+            if event["event"] == "reset":
+                bar(
+                    event["machine"],
+                    i,
+                    event["time"],
+                    min(day.now, event["time"] + day.reset_minutes[i]),
+                    "Reset",
+                )
             if event["event"] in ("completed", "unfinished"):
                 i = event["request"]
                 bar(
@@ -123,12 +143,21 @@ class LiveGantt(ttk.LabelFrame):
                 )
         ready = estimated_availability(day.lab.machines, day.running, day.now)
         for machine, (request, start) in day.running.items():
-            bar(machine, request.id, start, day.now, "Running")
-            bar(machine, request.id, day.now, ready[machine], "Estimated finish")
+            if start <= day.now:
+                bar(machine, request.id, start, day.now, "Running")
+            else:
+                bar(machine, request.id, day.now, start, "Provisional")
+            bar(
+                machine,
+                request.id,
+                max(day.now, start),
+                ready[machine],
+                "Estimated finish",
+            )
         for slot in self.slots:
             bar(slot.machine.id, slot.request.id, slot.start, slot.end, "Provisional")
         now = x(day.now)
         c.create_line(now, 0, now, height, fill="#ba283e", width=2, tags=("now",))
         self.axis.create_text(
-            min(now, width - 42), 8, text=f"Now {clock_text(day.now)}", fill="#a31c33"
+            min(now, width - 42), 8, text=f"Now {hhmm(day.now)}", fill="#a31c33"
         )

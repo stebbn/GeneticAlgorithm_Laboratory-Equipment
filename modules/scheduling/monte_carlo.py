@@ -18,8 +18,8 @@ def early_distribution(request, elapsed):
 def durations(request, rng, count, elapsed=0):
     d = request.duration
     lower, upper = (
-        getattr(request, "overrun_min", 0.10),
-        getattr(request, "overrun_max", 0.40),
+        request.overrun_min,
+        request.overrun_max,
     )
     if elapsed >= d:
         low = max(lower, elapsed / d - 1)
@@ -32,7 +32,7 @@ def durations(request, rng, count, elapsed=0):
     draw = rng.random(count)
     late = request.overrun_probability
     extra = lower + (upper - lower) * fraction
-    if not getattr(request, "early_return_probability", 0):
+    if not request.early_return_probability:
         return np.where(draw < late, np.ceil(d * (1 + extra)), d).astype(int)
 
     early, limit = early_distribution(request, elapsed)
@@ -51,7 +51,7 @@ def expected_total(request, elapsed):
         return mean_overrun(request, elapsed)
     late = request.overrun_probability
     late_mean = mean_overrun(request, 0)
-    if not getattr(request, "early_return_probability", 0):
+    if not request.early_return_probability:
         return d + late * (late_mean - d)
     early, limit = early_distribution(request, elapsed)
     normal = max(0, 1 - (late + request.early_return_probability))
@@ -67,16 +67,16 @@ def expected_total(request, elapsed):
 def estimated_availability(machines, running, now):
     ready = {m.id: now for m in machines}
     for machine, (r, start) in running.items():
-        elapsed = now - start
+        elapsed = max(0, now - start)
         total = expected_total(r, elapsed)
         ready[machine] = max(now + 1, start + ceil(total))
     return ready
 
 
 def mean_overrun(request, elapsed):
-    duration = getattr(request, "duration", request)
-    low = max((1 + getattr(request, "overrun_min", 0.10)) * duration, elapsed)
-    high = (1 + getattr(request, "overrun_max", 0.40)) * duration
+    duration = request.duration
+    low = max((1 + request.overrun_min) * duration, elapsed)
+    high = (1 + request.overrun_max) * duration
 
     if low == high and low > elapsed:
         return ceil(low)

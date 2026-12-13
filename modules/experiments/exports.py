@@ -16,4 +16,4 @@ def write_csv(path, fields, rows):
 
 
 def load_json(path):
-    return path.read_text(encoding="utf-8")
+    return json.loads(path.read_text(encoding="utf-8"))

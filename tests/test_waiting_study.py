@@ -1,15 +1,15 @@
 import unittest
 
-from modules.experiments.research import replay, snapshot
-from modules.experiments.rolling import workload
+from modules.experiments.sessions import replay, snapshot
+from modules.experiments.workloads import workload
 from modules.scheduling.live_day import LiveDay
-from modules.scheduling.models import Lab
-from modules.scheduling.rolling import QUEUE_POLICIES, QueueRequest
+from modules.scheduling.models import Lab, QueueRequest
+from modules.scheduling.projection import POLICIES
 
 
 class WaitingStudyTests(unittest.TestCase):
     def test_all_arrival_wait_and_completion_at_closing(self):
-        day = LiveDay(Lab.from_counts({"Scope": 1}, 60), 0, policy="SPT", queue=True)
+        day = LiveDay(Lab.from_counts({"Scope": 1}, 60), 0, policy="SPT")
 
         for uid, duration in enumerate((60, 60), 1):
             day.add(QueueRequest(uid, 0, "Scope", duration, 0), duration)
@@ -22,7 +22,7 @@ class WaitingStudyTests(unittest.TestCase):
         self.assertEqual(day.metrics()["completed"], 1)
 
     def test_shortest_first_and_overrun(self):
-        day = LiveDay(Lab.from_counts({"Scope": 1}, 20), 0, policy="SPT", queue=True)
+        day = LiveDay(Lab.from_counts({"Scope": 1}, 20), 0, policy="SPT")
         day.add(QueueRequest(1, 0, "Scope", 15, 0), 16)
         day.add(QueueRequest(2, 0, "Scope", 5, 0), 5)
 
@@ -33,15 +33,15 @@ class WaitingStudyTests(unittest.TestCase):
 
     def test_empty_day_and_small_search_budget(self):
         lab = Lab.from_counts({"Scope": 1}, 60)
-        empty = LiveDay(lab, 0, queue=True)
+        empty = LiveDay(lab, 0)
 
         empty.advance(60)
         self.assertIsNone(empty.metrics()["mean_wait_minutes"])
 
         for n in (1, 2, 9):
             counts = []
-            for policy in ("GA", "Random"):
-                day = LiveDay(lab, 0, policy=policy, queue=True)
+            for policy in ("GA-Fair", "Random"):
+                day = LiveDay(lab, 0, policy=policy)
                 for uid in range(1, n + 1):
                     day.add(QueueRequest(uid, 0, "Scope", 11 - uid, 0), 11 - uid)
                 day.dispatch()
@@ -52,14 +52,12 @@ class WaitingStudyTests(unittest.TestCase):
 
     def test_shared_clock_manual_arrival_and_replay(self):
         counts = {"Scope": 1, "Printer": 1}
-        trace = workload(30, 0, 240, counts, 171, queue=True)
+        trace = workload(30, 0, 240, counts, 171)
 
         for event_steps in (True, False):
             days = [
-                LiveDay(
-                    Lab.from_counts(counts, 240), 0, 171, p, trace=trace, queue=True
-                )
-                for p in QUEUE_POLICIES
+                LiveDay(Lab.from_counts(counts, 240), 0, 171, p, trace=trace)
+                for p in POLICIES
             ]
 
             for day in days:
@@ -77,9 +75,24 @@ class WaitingStudyTests(unittest.TestCase):
                 )
                 for day in days:
                     day.advance(target)
-                    day.displayed_plan()
+                    day.preview()
 
             record = snapshot(days[2], "test", 30)
 
             for day in days:
                 self.assertEqual(day.events, replay(record, day.policy).events)
+
+    def test_release_and_arrival_share_timestamp(self):
+        day = LiveDay(
+            Lab.from_counts({"Scope": 1, "Printer": 1}, 60), 900, policy="SPT"
+        )
+        for uid, minute, duration, equipment in [
+            (1, 900, 10, "Scope"),
+            (2, 900, 20, "Scope"),
+        ]:
+            day.add(QueueRequest(uid, minute, equipment, duration), duration)
+        day.advance(910)
+        day.add(QueueRequest(3, 910, "Scope", 5), 5)
+        day.add(QueueRequest(4, 910, "Printer", 5), 5)
+        day.dispatch()
+        self.assertEqual(day.starts, {1: 900, 3: 910, 4: 910})

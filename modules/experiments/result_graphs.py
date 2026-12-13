@@ -7,26 +7,26 @@ from statistics import mean, median, stdev
 from matplotlib.backends.backend_agg import FigureCanvasAgg
 from matplotlib.figure import Figure
 
+from .exports import write_csv
+
 
 def save_result_graphs(folder):
-    fairness_figures(folder)
     with (folder / "policy_metrics.csv").open(
         encoding="utf-8-sig", newline=""
     ) as stream:
         rows = list(csv.DictReader(stream))
+    fairness_figures(folder, rows)
     groups = defaultdict(list)
     for row in rows:
-        groups[row.get("condition", "Saved days"), row["policy"]].append(row)
+        groups[row["condition"], row["policy"]].append(row)
     conditions = sorted({condition for condition, _ in groups})
     policies = list(dict.fromkeys(row["policy"] for row in rows))
     colors = {
-        "GA": "#176b65",
+        "GA-Fair": "#176b65",
         "FCFS": "#466897",
         "SPT": "#a75a16",
         "Random": "#775296",
-        "EDF": "#a75a16",
     }
-    current = "condition" in rows[0]
     for filename, title in (
         ("waiting_time", "Mean waiting time"),
         ("service_outcomes", "Service outcomes"),
@@ -62,8 +62,7 @@ def save_result_graphs(folder):
                         padding=3,
                     )
                 ax.margins(y=0.18)
-                population = "all arrivals" if current else "students who started"
-                ax.set_ylabel(f"Minutes per student\n({population}, daily means)")
+                ax.set_ylabel("Minutes per student\n(all arrivals, daily means)")
             else:
                 base = [0.0] * len(policies)
                 for key, label, color in (
@@ -88,16 +87,13 @@ def save_result_graphs(folder):
         fig.savefig(folder / (filename + ".png"), dpi=170)
 
 
-def fairness_figures(folder):
+def fairness_figures(folder, metrics):
     """Export condition-specific figures and tables; daily rates get equal weight."""
 
     def read(name):
         with (folder / name).open(encoding="utf-8-sig", newline="") as stream:
             return list(csv.DictReader(stream))
 
-    metrics = read("policy_metrics.csv")
-    if not metrics or "excessive_wait_rate" not in metrics[0]:
-        return
     outcomes = read("service_outcomes.csv")
     bands = read("duration_groups.csv")
     decisions = read("decisions.csv")
@@ -109,21 +105,22 @@ def fairness_figures(folder):
         "long_completion_rate",
         "completion_rate",
         "scheduling_seconds",
+        "generated_early_rate",
+        "generated_normal_rate",
+        "generated_late_rate",
+        "observed_early_rate",
+        "observed_normal_rate",
+        "observed_late_rate",
+        "observed_mean_absolute_error",
+        "observed_saved_minutes",
+        "observed_additional_minutes",
+        "mean_squared_excess_wait",
+        "never_started_rate",
+        "preparation_minutes",
+        "productive_minutes",
+        "reset_minutes",
+        "utilization",
     )
-    if "observed_early_rate" in metrics[0]:
-        columns += (
-            "generated_early_rate",
-            "generated_normal_rate",
-            "generated_late_rate",
-            "observed_early_rate",
-            "observed_normal_rate",
-            "observed_late_rate",
-            "observed_mean_absolute_error",
-            "observed_saved_minutes",
-            "observed_additional_minutes",
-            "mean_squared_excess_wait",
-            "never_started_rate",
-        )
     policies = list(dict.fromkeys(r["policy"] for r in metrics))
 
     def average(rows, key):
@@ -132,9 +129,8 @@ def fairness_figures(folder):
 
     summaries = []
     distributions = []
-    for number, condition in enumerate(
-        dict.fromkeys(r["condition"] for r in metrics), 1
-    ):
+
+    def plot_condition(number, condition):
         rows = [r for r in metrics if r["condition"] == condition]
         ids = {r["session_id"] for r in rows}
         daily = {p: [r for r in rows if r["policy"] == p] for p in policies}
@@ -167,6 +163,13 @@ def fairness_figures(folder):
             dimension = (
                 "Service"
                 if metric.startswith(("observed_", "generated_"))
+                or metric
+                in (
+                    "preparation_minutes",
+                    "productive_minutes",
+                    "reset_minutes",
+                    "utilization",
+                )
                 else "Efficiency"
                 if metric in ("mean_wait_minutes", "completion_rate")
                 else "Computation"
@@ -267,55 +270,49 @@ def fairness_figures(folder):
             fig.savefig(path)
 
         def plot_fitness():
-            fig, ax, path = figure("fitness", "GA-Fair best fitness by generation")
+            fig, ax, path = figure("fitness", "GA-Fair best projected fitness")
             progress = defaultdict(list)
             for r in decisions:
                 if r["session_id"] in ids and r["policy"] == "GA-Fair":
                     for j, value in enumerate(r["progression"].split()):
                         progress[j].append(float(value))
             ax.plot(list(progress), [mean(progress[j]) for j in progress], "o-")
-            ax.set_xlabel("Generation")
+            ax.set_xlabel("Search checkpoint")
             ax.set_ylabel("Mean best fitness across search decisions")
             fig.savefig(path)
 
-        if "observed_early_rate" in metrics[0]:
-            fig, ax, path = figure("returns", "Generated vs completed returns")
-            labels = ["Generated", *policies]
-            base = [0.0] * len(labels)
-            for outcome, color in (
-                ("early", "#217b67"),
-                ("normal", "#8ca5c6"),
-                ("late", "#d69136"),
-            ):
-                rates = [average(rows, "generated_" + outcome + "_rate")]
-                rates.extend(
-                    average(daily[p], "observed_" + outcome + "_rate") for p in policies
-                )
-                ax.bar(
-                    labels, rates, bottom=base, label=outcome.capitalize(), color=color
-                )
-                base = [a + b for a, b in zip(base, rates)]
-            ax.set_ylabel("Mean daily fraction")
-            ax.set_ylim(0, 1.18)
-            ax.tick_params(axis="x", labelsize=8)
-            ax.legend(ncols=3, loc="upper center")
-            fig.savefig(path)
+        fig, ax, path = figure("returns", "Generated vs completed returns")
+        labels = ["Generated", *policies]
+        base = [0.0] * len(labels)
+        for outcome, color in (
+            ("early", "#217b67"),
+            ("normal", "#8ca5c6"),
+            ("late", "#d69136"),
+        ):
+            rates = [average(rows, "generated_" + outcome + "_rate")]
+            rates.extend(
+                average(daily[p], "observed_" + outcome + "_rate") for p in policies
+            )
+            ax.bar(labels, rates, bottom=base, label=outcome.capitalize(), color=color)
+            base = [a + b for a, b in zip(base, rates)]
+        ax.set_ylabel("Mean daily fraction")
+        ax.set_ylim(0, 1.18)
+        ax.tick_params(axis="x", labelsize=8)
+        ax.legend(ncols=3, loc="upper center")
+        fig.savefig(path)
         plot_wait_tails()
         plot_wait_distribution()
         plot_duration_groups()
         plot_tradeoff()
         plot_fitness()
-    with (folder / "comparison.csv").open(
-        "w", encoding="utf-8-sig", newline=""
-    ) as stream:
-        writer = csv.DictWriter(
-            stream, fieldnames=["condition", "dimension", "metric", *policies]
-        )
-        writer.writeheader()
-        writer.writerows(summaries)
-    with (folder / "daily_summary.csv").open(
-        "w", encoding="utf-8-sig", newline=""
-    ) as stream:
-        writer = csv.DictWriter(stream, fieldnames=distributions[0].keys())
-        writer.writeheader()
-        writer.writerows(distributions)
+
+    for number, condition in enumerate(
+        dict.fromkeys(r["condition"] for r in metrics), 1
+    ):
+        plot_condition(number, condition)
+    write_csv(
+        folder / "comparison.csv",
+        ["condition", "dimension", "metric", *policies],
+        summaries,
+    )
+    write_csv(folder / "daily_summary.csv", distributions[0].keys(), distributions)

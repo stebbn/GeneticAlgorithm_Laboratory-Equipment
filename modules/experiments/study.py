@@ -4,20 +4,22 @@ import argparse
 from dataclasses import replace
 from uuid import uuid4
 
-from modules.config import CAPACITIES, QUICK_GA, RESULTS
-from modules.experiments.research import compare_records, snapshot
+from modules.config import (
+    DEFAULT_GA,
+    DEFAULT_MACHINES,
+    DURATION_CHANGE,
+    LAB_MINUTES,
+    RESULTS,
+)
+from modules.experiments.comparison import compare_records
+from modules.experiments.sessions import snapshot
 from modules.experiments.workloads import PROFILES, workload
 from modules.scheduling.live_day import LiveDay
 from modules.scheduling.models import Lab
-from modules.scheduling.scheduler import QUEUE_POLICIES
+from modules.scheduling.preparation import preparation_rules
+from modules.scheduling.projection import POLICIES
 
 SCENARIOS = ("uniform", "high", "mixed", "stress", "uncertain", "low")
-WEIGHTS = {
-    "efficiency": (0.70, 0.10, 0.20),
-    "balanced": (0.45, 0.35, 0.20),
-    "fairness": (0.25, 0.55, 0.20),
-    "strong": (0.15, 0.65, 0.20),
-}
 
 
 def records(
@@ -28,28 +30,27 @@ def records(
     config,
     policies,
     *,
-    horizon=480,
+    horizon=LAB_MINUTES,
     machines=None,
     opening=0,
-    label="",
     short_ratio=0.5,
     probability=None,
     magnitude=None,
+    preparation="sequence",
     profile="balanced",
     early_probability=None,
-    reduction=(0.1, 0.4),
+    reduction=DURATION_CHANGE,
     duration_range=(30, 105),
 ):
-    machines = machines or CAPACITIES["limited"]
+    machines = machines or DEFAULT_MACHINES
     preset_early, preset_late = PROFILES[profile]
     custom = (
         early_probability not in (None, preset_early)
         or probability not in (None, preset_late)
         or magnitude is not None
-        or tuple(reduction) != (0.1, 0.4)
+        or tuple(reduction) != DURATION_CHANGE
     )
     profile_label = f"{profile} (custom)" if custom else profile
-    config = replace(config, shared_projection=profile != "legacy")
     lab = Lab.from_counts(machines, horizon)
     for pattern in patterns:
         n = (
@@ -67,7 +68,6 @@ def records(
                 opening + horizon,
                 machines,
                 day_seed,
-                queue=True,
                 pattern=pattern,
                 short_ratio=short_ratio,
                 probability=probability,
@@ -77,11 +77,19 @@ def records(
                 reduction=reduction,
                 duration_range=duration_range,
             )
-            day = LiveDay(lab, opening, day_seed, "FCFS", config, trace, queue=True)
+            day = LiveDay(
+                lab,
+                opening,
+                day_seed,
+                "FCFS",
+                config,
+                trace,
+                preparation=preparation_rules(preparation),
+            )
             day.advance(opening + horizon)
             record = snapshot(day, uuid4().hex, n)
             record.update(
-                condition=" ".join(filter(None, (pattern, profile_label, label))),
+                condition=f"{pattern} {preparation} {profile_label}",
                 profile=profile,
                 policies=list(policies),
                 generator={
@@ -100,55 +108,61 @@ def records(
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=("quick", "full", "sensitivity"))
+    parser.add_argument("mode", choices=("quick", "full"))
     parser.add_argument("--days", type=int)
     parser.add_argument("--count", type=int, default=40)
     parser.add_argument("--seed", type=int)
     parser.add_argument("--scenarios", nargs="+", choices=SCENARIOS)
-    parser.add_argument(
-        "--policies", nargs="+", choices=QUEUE_POLICIES, default=QUEUE_POLICIES
-    )
-    parser.add_argument("--threshold", type=float, default=120)
+    parser.add_argument("--policies", nargs="+", choices=POLICIES, default=POLICIES)
+    parser.add_argument("--threshold", type=float)
     parser.add_argument(
         "--weights",
         type=float,
         nargs=3,
         metavar=("WAIT", "EXCESS", "INCOMPLETE"),
-        default=WEIGHTS["balanced"],
+        default=(
+            DEFAULT_GA.wait_weight,
+            DEFAULT_GA.starvation_weight,
+            DEFAULT_GA.incomplete_weight,
+        ),
     )
     parser.add_argument(
         "--bands",
         type=int,
         nargs=2,
         metavar=("SHORT_BELOW", "LONG_ABOVE"),
-        default=(45, 90),
+        default=(DEFAULT_GA.short_boundary, DEFAULT_GA.long_boundary),
     )
-    parser.add_argument("--aging", type=float, default=60)
-    parser.add_argument("--horizon", type=int, default=480)
-    parser.add_argument("--capacity", choices=CAPACITIES, default="limited")
+    parser.add_argument("--aging", type=float, default=DEFAULT_GA.aging_constant)
+    parser.add_argument("--horizon", type=int, default=LAB_MINUTES)
     parser.add_argument("--short-ratio", type=float, default=0.5)
     parser.add_argument("--duration-range", type=int, nargs=2, default=(30, 105))
+    parser.add_argument(
+        "--preparation",
+        choices=("none", "fixed", "sequence", "reset"),
+        default="sequence",
+    )
+    parser.add_argument("--budget", type=int, default=DEFAULT_GA.evaluation_budget)
     parser.add_argument("--workers", type=int, default=1)
     parser.add_argument("--profile", choices=PROFILES, default="balanced")
     parser.add_argument("--early-probability", type=float)
-    parser.add_argument("--reduction", type=float, nargs=2, default=(0.1, 0.4))
+    parser.add_argument("--reduction", type=float, nargs=2, default=DURATION_CHANGE)
     parser.add_argument("--probability", type=float)
     parser.add_argument("--magnitude", type=float, nargs=2)
-    parser.add_argument("--population", type=int, default=10)
-    parser.add_argument("--generations", type=int, default=8)
-    parser.add_argument("--samples", type=int, default=12)
+    parser.add_argument("--population", type=int, default=DEFAULT_GA.population_size)
+    parser.add_argument("--samples", type=int, default=DEFAULT_GA.monte_carlo_runs)
     args = parser.parse_args()
-    development = args.mode == "sensitivity"
-    patterns = args.scenarios or (("mixed",) if development else SCENARIOS)
+    patterns = args.scenarios or SCENARIOS
     days = args.days if args.days is not None else 30 if args.mode == "full" else 2
     if days < 1 or days >= 100000:
         parser.error("Choose 1 to 99999 independent days")
     seed = (
-        args.seed if args.seed is not None else 1000000 if args.mode == "full" else 171
+        args.seed if args.seed is not None else 2000000 if args.mode == "full" else 171
     )
     wait_weight, starvation_weight, incomplete_weight = args.weights
     config = replace(
-        QUICK_GA,
+        DEFAULT_GA,
+        evaluation_budget=args.budget,
         wait_weight=wait_weight,
         starvation_weight=starvation_weight,
         incomplete_weight=incomplete_weight,
@@ -157,52 +171,29 @@ def main():
         threshold=args.threshold,
         aging_constant=args.aging,
         population_size=args.population,
-        generations=args.generations,
         monte_carlo_runs=args.samples,
     )
 
-    def sessions():
-        settings = [("", config)]
-        if development:
-            settings = [
-                (
-                    name,
-                    replace(
-                        config, wait_weight=w, starvation_weight=s, incomplete_weight=i
-                    ),
-                )
-                for name, (w, s, i) in WEIGHTS.items()
-            ]
-            settings.extend(
-                (f"threshold-{t}", replace(config, threshold=t)) for t in (60, 90, 180)
-            )
-            settings.extend(
-                (f"aging-{a}", replace(config, aging_constant=a)) for a in (30, 120)
-            )
-        for name, setting in settings:
-            yield from records(
-                patterns,
-                days,
-                seed,
-                args.count,
-                setting,
-                args.policies,
-                horizon=args.horizon,
-                machines=CAPACITIES[args.capacity],
-                label=name,
-                short_ratio=args.short_ratio,
-                probability=args.probability,
-                profile=args.profile,
-                early_probability=args.early_probability,
-                reduction=args.reduction,
-                magnitude=args.magnitude,
-                duration_range=args.duration_range,
-            )
+    sessions = records(
+        patterns,
+        days,
+        seed,
+        args.count,
+        config,
+        args.policies,
+        horizon=args.horizon,
+        short_ratio=args.short_ratio,
+        probability=args.probability,
+        preparation=args.preparation,
+        profile=args.profile,
+        early_probability=args.early_probability,
+        reduction=args.reduction,
+        magnitude=args.magnitude,
+        duration_range=args.duration_range,
+    )
 
     print(
-        compare_records(
-            sessions(), RESULTS / "research" / "runs", workers=args.workers
-        ),
+        compare_records(sessions, RESULTS / "research" / "runs", workers=args.workers),
         flush=True,
     )
 

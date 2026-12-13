@@ -6,18 +6,60 @@ from uuid import uuid4
 
 import numpy as np
 
-from modules.scheduling.rolling import QUEUE_POLICIES
+from modules.scheduling.projection import POLICIES
 
 from .exports import save_json, write_csv
 from .sessions import (
-    QUEUE_REQUEST_FIELDS,
-    QUEUE_SERVICE_FIELDS,
     REQUEST_FIELDS,
     SERVICE_FIELDS,
     replay,
     tables,
 )
-from .statistics import write_intervals
+
+
+def write_intervals(path, conditions):
+    intervals = []
+    rng = np.random.default_rng(171)
+    for condition, baseline, metric in sorted({(c, b, m) for c, b, m, _ in conditions}):
+        sample = np.array(
+            [
+                x
+                for c, b, m, x in conditions
+                if (c, b, m) == (condition, baseline, metric)
+            ]
+        )
+        lower, upper = (None, None)
+        if len(sample) > 1:
+            draws = rng.choice(sample, size=(2000, len(sample)), replace=True)
+            lower, upper = np.quantile(draws.mean(axis=1), [0.025, 0.975])
+        intervals.append(
+            {
+                "condition": condition,
+                "baseline": baseline,
+                "metric": metric,
+                "days": len(sample),
+                "median": np.median(sample),
+                "sd": sample.std(ddof=1) if len(sample) > 1 else None,
+                "mean_difference": sample.mean(),
+                "lower": lower,
+                "upper": upper,
+            }
+        )
+    write_csv(
+        path / "wait_intervals.csv",
+        (
+            "condition",
+            "baseline",
+            "metric",
+            "days",
+            "median",
+            "sd",
+            "mean_difference",
+            "lower",
+            "upper",
+        ),
+        intervals,
+    )
 
 
 def replay_day(record, selected):
@@ -27,9 +69,7 @@ def replay_day(record, selected):
 
 
 def policies_for(record, selected):
-    if record.get("version", 1) == 2:
-        return selected or record.get("policies") or QUEUE_POLICIES
-    return ("GA", "FCFS", "EDF")
+    return selected or record.get("policies") or POLICIES
 
 
 def matched_days(records, selected, workers):
@@ -48,6 +88,34 @@ def matched_days(records, selected, workers):
         yield from pending
 
 
+def duration_groups(rows, sid, policy, condition):
+    bands = {}
+    for name in ("short", "medium", "long"):
+        subset = [r for r in rows if r["duration_group"] == name]
+        waits = [r["wait_minutes"] for r in subset]
+        count = len(subset)
+        completed = sum(r["status"] == "completed" for r in subset)
+        never = sum(r["status"] == "never_started" for r in subset)
+        band = {
+            "session_id": sid,
+            "policy": policy,
+            "condition": condition,
+            "band": name,
+            "arrivals": count,
+            "completed": completed,
+            "never_started": never,
+            "mean_wait_minutes": np.mean(waits) if count else None,
+            "median_wait_minutes": np.median(waits) if count else None,
+            "excessive_wait_rate": np.mean([r["excessive"] for r in subset])
+            if count
+            else None,
+            "completion_rate": completed / count if count else None,
+            "never_started_rate": never / count if count else None,
+        }
+        bands[name] = band
+    return bands
+
+
 def compare_records(records, root, selected=None, *, progress=None, workers=1):
     path = Path(root) / uuid4().hex
     path.mkdir(parents=True)
@@ -59,20 +127,13 @@ def compare_records(records, root, selected=None, *, progress=None, workers=1):
         folder.mkdir()
         save_json(folder / "session.json", record)
         values = {}
-        queue = record.get("version", 1) == 2
         policies = policies_for(record, selected)
         if future and progress:
             progress(
                 index, 0, 1, f"{record.get('condition', 'Replay')} / {workers} workers"
             )
         days = future.result() if future else None
-        reference = (
-            "GA-Fair"
-            if queue and "GA-Fair" in policies
-            else "GA"
-            if not queue
-            else policies[0]
-        )
+        reference = "GA-Fair" if "GA-Fair" in policies else policies[0]
         for position, policy in enumerate(policies):
             if progress and days is None:
                 scenario = record.get("condition", "Replay")
@@ -83,54 +144,30 @@ def compare_records(records, root, selected=None, *, progress=None, workers=1):
                 requests.extend(arrivals)
             outcomes.extend(rows)
             result = dict(session_id=sid, **day.metrics())
-            if queue:
-                condition = record.get("condition", "session")
-                result["condition"] = condition
-                for d in day.decisions:
-                    initial = d.get("initial_fitness")
-                    improvement = (
-                        d["final_fitness"] - initial if initial is not None else None
-                    )
-                    decisions.append(
-                        dict(
-                            session_id=sid,
-                            policy=policy,
-                            fitness_improvement=improvement,
-                            **d,
-                        )
-                    )
-                bands = {}
-                for name in ("short", "medium", "long"):
-                    subset = [r for r in rows if r["duration_group"] == name]
-                    waits = [r["wait_minutes"] for r in subset]
-                    count = len(subset)
-                    completed = sum(r["status"] == "completed" for r in subset)
-                    never = sum(r["status"] == "never_started" for r in subset)
-                    band = {
-                        "session_id": sid,
-                        "policy": policy,
-                        "condition": condition,
-                        "band": name,
-                        "arrivals": count,
-                        "completed": completed,
-                        "never_started": never,
-                        "mean_wait_minutes": np.mean(waits) if count else None,
-                        "median_wait_minutes": np.median(waits) if count else None,
-                        "excessive_wait_rate": np.mean([r["excessive"] for r in subset])
-                        if count
-                        else None,
-                        "completion_rate": completed / count if count else None,
-                        "never_started_rate": never / count if count else None,
-                    }
-                    groups.append(band)
-                    bands[name] = band
-                result["long_completion_rate"] = bands["long"]["completion_rate"]
-                short, long = (
-                    bands[name]["mean_wait_minutes"] for name in ("short", "long")
+            condition = record.get("condition", "session")
+            result["condition"] = condition
+            for d in day.decisions:
+                initial = d.get("initial_fitness")
+                improvement = (
+                    d["final_fitness"] - initial if initial is not None else None
                 )
-                result["long_short_wait_gap"] = (
-                    long - short if None not in (long, short) else None
+                decisions.append(
+                    dict(
+                        session_id=sid,
+                        policy=policy,
+                        fitness_improvement=improvement,
+                        **d,
+                    )
                 )
+            bands = duration_groups(rows, sid, policy, condition)
+            groups.extend(bands.values())
+            result["long_completion_rate"] = bands["long"]["completion_rate"]
+            short, long = (
+                bands[name]["mean_wait_minutes"] for name in ("short", "long")
+            )
+            result["long_short_wait_gap"] = (
+                long - short if None not in (long, short) else None
+            )
             metrics.append(result)
             values[policy] = result
             save_json(folder / (policy + "_events.json"), day.events)
@@ -141,11 +178,10 @@ def compare_records(records, root, selected=None, *, progress=None, workers=1):
                 if f not in ("session_id", "policy", "arrivals", "condition")
             ):
                 a, b = values[reference][field], values[baseline][field]
-                if (
-                    queue
-                    and field in ("mean_wait_minutes", "excessive_wait_rate")
-                    and None not in (a, b)
-                ):
+                if field in (
+                    "mean_wait_minutes",
+                    "excessive_wait_rate",
+                ) and None not in (a, b):
                     conditions.append((condition, baseline, field, a - b))
                 differences.append(
                     {
@@ -169,12 +205,12 @@ def compare_records(records, root, selected=None, *, progress=None, workers=1):
         progress(index + 1, 0, 0, "Saving results")
     write_csv(
         path / "requests.csv",
-        QUEUE_REQUEST_FIELDS if queue else REQUEST_FIELDS,
+        REQUEST_FIELDS,
         requests,
     )
     write_csv(
         path / "service_outcomes.csv",
-        QUEUE_SERVICE_FIELDS if queue else SERVICE_FIELDS,
+        SERVICE_FIELDS,
         outcomes,
     )
     write_csv(path / "policy_metrics.csv", metrics[0].keys(), metrics)
@@ -190,46 +226,47 @@ def compare_records(records, root, selected=None, *, progress=None, workers=1):
         ),
         differences,
     )
-    if queue:
-        save_json(
-            path / "protocol.json",
-            {
-                "version": 4,
-                "workers": workers,
-                "python": platform.python_version(),
-                "numpy": np.__version__,
-                "platform": platform.platform(),
-                "primary_endpoints": ["mean_wait_minutes", "excessive_wait_rate"],
-                "unit_of_replication": "matched day",
-                "interval": "paired percentile bootstrap 95%",
-                "bootstrap_seed": 171,
-                "bootstrap_samples": 2000,
-                "search_seed": "SeedSequence([session seed, 2, minute]); random search [session seed, 3, minute]",
-            },
-        )
-        write_csv(path / "duration_groups.csv", groups[0].keys(), groups)
-        write_csv(
-            path / "decisions.csv",
-            (
-                "session_id",
-                "policy",
-                "minute",
-                "waiting",
-                "evaluations",
-                "matched_budget",
-                "improved",
-                "calibration_seconds",
-                "seconds",
-                "fitness_improvement",
-                "duplicates_avoided",
-                "initial_fitness",
-                "final_fitness",
-                "generations",
-                "progression",
-            ),
-            decisions,
-        )
-        write_intervals(path, conditions)
+    save_json(
+        path / "protocol.json",
+        {
+            "version": 6,
+            "study_version": 2,
+            "workers": workers,
+            "python": platform.python_version(),
+            "numpy": np.__version__,
+            "platform": platform.platform(),
+            "primary_endpoints": ["mean_wait_minutes", "excessive_wait_rate"],
+            "unit_of_replication": "matched day",
+            "interval": "paired percentile bootstrap 95%",
+            "bootstrap_seed": 171,
+            "bootstrap_samples": 2000,
+            "search_seed": "Version 2 uses SeedSequence([seed, 2, minute, equipment index]) with sample, GA and Random streams",
+        },
+    )
+    write_csv(path / "duration_groups.csv", groups[0].keys(), groups)
+    write_csv(
+        path / "decisions.csv",
+        (
+            "session_id",
+            "policy",
+            "minute",
+            "waiting",
+            "evaluations",
+            "matched_budget",
+            "improved",
+            "seconds",
+            "fitness_improvement",
+            "duplicates_avoided",
+            "initial_fitness",
+            "final_fitness",
+            "offspring",
+            "offspring_improvements",
+            "generations",
+            "progression",
+        ),
+        decisions,
+    )
+    write_intervals(path, conditions)
     from modules.experiments.result_graphs import save_result_graphs
 
     if progress:

@@ -3,13 +3,13 @@ from dataclasses import replace
 
 import numpy as np
 
-from modules.config import QUICK_GA
+from modules.config import DEFAULT_GA
 from modules.experiments.sessions import replay, snapshot, tables
 from modules.experiments.workloads import PROFILES, workload
 from modules.scheduling.live_day import LiveDay
 from modules.scheduling.models import Lab, QueueRequest
 from modules.scheduling.monte_carlo import durations, expected_total
-from modules.scheduling.scheduler import QUEUE_POLICIES
+from modules.scheduling.projection import POLICIES
 
 
 def request(uid, estimate, early=0.2, late=0.3):
@@ -26,9 +26,9 @@ class EarlyReturnTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 request(1, 60, early, late)
         for changes in (
-            dict(early_max=1.1),
-            dict(overrun_min=0.6),
-            dict(early_min=-0.1),
+            {"early_max": 1.1},
+            {"overrun_min": 0.6},
+            {"early_min": -0.1},
         ):
             with self.assertRaises(ValueError):
                 replace(request(1, 60), **changes)
@@ -60,7 +60,6 @@ class EarlyReturnTests(unittest.TestCase):
             0,
             policy="FCFS",
             trace=trace,
-            queue=True,
         )
         day.advance(120)
         self.assertEqual(day.starts, {1: 0, 2: 60})
@@ -71,18 +70,17 @@ class EarlyReturnTests(unittest.TestCase):
         self.assertEqual(
             (rows[0]["actual_finish"], rows[0]["return_type"]), ("01:00", "Early")
         )
-        for policy in QUEUE_POLICIES:
+        for policy in POLICIES:
             self.assertEqual(replay(record, policy).actual, day.actual)
 
     def test_estimate_must_fit_and_partial_service_is_censored(self):
-        for policy in QUEUE_POLICIES:
+        for policy in POLICIES:
             trace = [(request(1, 90), 60), (request(2, 70), 81)]
             day = LiveDay(
                 Lab.from_counts({"Scope": 1}, 75),
                 0,
                 policy=policy,
                 trace=trace,
-                queue=True,
             )
             day.advance(75)
             self.assertEqual(day.outcomes, {1: "never_started", 2: "unfinished"})
@@ -93,7 +91,7 @@ class EarlyReturnTests(unittest.TestCase):
 
     def test_common_random_numbers(self):
         def trace(profile):
-            return workload(100, 0, 480, {"Scope": 1}, 171, queue=True, profile=profile)
+            return workload(100, 0, 480, {"Scope": 1}, 171, profile=profile)
 
         for profile in PROFILES:
             self.assertEqual(trace(profile), trace(profile))
@@ -102,20 +100,8 @@ class EarlyReturnTests(unittest.TestCase):
             self.assertEqual(a > old.duration, b > new.duration)
             self.assertLessEqual(b, a)
 
-    def test_legacy_session(self):
-        day = LiveDay(Lab.from_counts({"Scope": 1}, 120), 0, policy="FCFS", queue=True)
-        day.add(request(1, 60, 0, 0.3), 70)
-        day.advance(120)
-        record = snapshot(day, "old", 1)
-        record["ga"].pop("shared_projection")
-        for field in ("early_return_probability", "early_min", "early_max"):
-            record["arrivals"][0]["request"].pop(field)
-        restored = replay(record, "FCFS")
-        self.assertEqual(day.events, restored.events)
-        self.assertFalse(restored.config.shared_projection)
-
     def test_fitness_uses_sampled_release_and_ignores_hidden_truth(self):
-        config = replace(QUICK_GA, threshold=80)
+        config = replace(DEFAULT_GA, threshold=80)
         first = replace(request(1, 60, 1, 0), early_min=0.25, early_max=0.25)
         for actual in (40, 50):
             day = LiveDay(
@@ -123,7 +109,6 @@ class EarlyReturnTests(unittest.TestCase):
                 0,
                 policy="GA-Fair",
                 config=config,
-                queue=True,
             )
             day.add(first, actual)
             day.add(request(2, 60, 0, 0), 60)

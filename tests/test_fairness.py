@@ -4,21 +4,23 @@ from itertools import permutations
 
 import numpy as np
 
-from modules.config import QUICK_GA
-from modules.experiments.research import replay, snapshot, tables
-from modules.scheduling.live_day import LiveDay
-from modules.scheduling.models import Lab
-from modules.scheduling.rolling import (
-    QueueRequest,
-    excess_penalty,
+from modules.algorithms.search import (
     order_crossover,
     swap_mutation,
 )
+from modules.config import DEFAULT_GA
+from modules.experiments.sessions import replay, snapshot, tables
+from modules.scheduling.live_day import LiveDay
+from modules.scheduling.models import Lab, QueueRequest
+from modules.scheduling.projection import POLICIES
 
 
 def simulate(jobs, policy, horizon=240, threshold=60, counts=None):
     trace = [
-        (QueueRequest(i, minute, equipment, duration, 0), actual)
+        (
+            QueueRequest(i, minute, equipment, duration, 0, early_return_probability=0),
+            actual,
+        )
         for i, (minute, equipment, duration, actual) in enumerate(jobs, 1)
     ]
     day = LiveDay(
@@ -26,9 +28,8 @@ def simulate(jobs, policy, horizon=240, threshold=60, counts=None):
         0,
         171,
         policy,
-        replace(QUICK_GA, threshold=threshold),
+        replace(DEFAULT_GA, threshold=threshold),
         trace,
-        queue=True,
     )
     day.advance(horizon)
     return day
@@ -41,7 +42,6 @@ class FairnessTests(unittest.TestCase):
         # Starts at 0 and 10. The third job waits 100 and cannot start.
         cost = 0.45 * 110 / 300 + 0.35 / 3 + 0.2 / 3
         self.assertAlmostEqual(day.decisions[0]["final_fitness"], -cost)
-        self.assertEqual(excess_penalty(55, 10, 100), 0.25)
         self.assertAlmostEqual(day.metrics()["excessive_wait_rate"], 1 / 3)
         self.assertEqual(day.metrics()["mean_excess_wait"], 30)
         with self.assertRaises(ValueError):
@@ -52,7 +52,7 @@ class FairnessTests(unittest.TestCase):
         self.assertEqual(simulate(batch, "FCFS").waiting_minutes(), 130)
         self.assertEqual(simulate(batch, "SPT").waiting_minutes(), 30)
         idle = [(60 * i, "Scope", 10, 10) for i in range(3)]
-        for p in ("FCFS", "SPT", "GA-Wait", "GA-Fair", "Aging-SPT", "Random"):
+        for p in POLICIES:
             day = simulate(idle, p)
             self.assertEqual(day.waiting_minutes(), 0)
             self.assertEqual(day.metrics()["unique_candidates"], 0)
@@ -108,20 +108,28 @@ class FairnessTests(unittest.TestCase):
                 released[m] = event["time"] + day.actual[event["request"]]
 
     def test_hidden_truth_and_budget(self):
-        lab = Lab.from_counts({"Scope": 1}, 100)
-        r = QueueRequest(1, 0, "Scope", 30, 1)
+        lab = Lab.from_counts({"Scope": 2}, 100)
+        r = QueueRequest(1, 0, "Scope", 30, 1, early_return_probability=0)
         orders = []
         for actual in (35, 42):
             trace = [(r, actual)]
             if actual == 42:
-                trace.append((QueueRequest(9, 90, "Scope", 5, 0), 5))
+                trace.append(
+                    (QueueRequest(9, 90, "Scope", 5, 0, early_return_probability=0), 5)
+                )
             for p in ("GA-Fair", "Random"):
-                day = LiveDay(lab, 0, policy=p, trace=trace, queue=True)
+                day = LiveDay(lab, 0, policy=p, trace=trace)
                 day.advance(32)
                 for i, d in enumerate((10, 12, 14), 2):
-                    day.add(QueueRequest(i, 32, "Scope", d, 0), d)
+                    day.add(
+                        QueueRequest(i, 32, "Scope", d, 0, early_return_probability=0),
+                        d,
+                    )
                 orders.append(day.preview())
                 stats = day.decisions[-1]
+                self.assertEqual(
+                    stats["evaluations"], 6
+                )  # Three waiting requests give 3! orders.
                 self.assertEqual(stats["evaluations"], stats["matched_budget"])
                 if p == "GA-Fair":
                     budget = stats["evaluations"]
@@ -135,7 +143,7 @@ class FairnessTests(unittest.TestCase):
         from tempfile import TemporaryDirectory
         from unittest.mock import patch
 
-        from modules.experiments.research import compare_records
+        from modules.experiments.comparison import compare_records
 
         jobs = [(0, "Scope", 10, 10), (0, "Scope", 100, 110)]
         day = simulate(jobs, "FCFS", 100, 20)
@@ -178,13 +186,13 @@ class FairnessTests(unittest.TestCase):
         # The ten-minute estimate actually takes fourteen. Starting it first
         # leaves seven minutes, too little to admit the eleven-minute job.
         trace = [
-            (QueueRequest(1, 0, "Scope", 11, 0), 11),
-            (QueueRequest(2, 0, "Scope", 10, 0.01), 14),
+            (QueueRequest(1, 0, "Scope", 11, 0, early_return_probability=0), 11),
+            (QueueRequest(2, 0, "Scope", 10, 0.01, early_return_probability=0), 14),
         ]
-        config = replace(QUICK_GA, threshold=12)
+        config = replace(DEFAULT_GA, threshold=12)
         lab = Lab.from_counts({"Scope": 1}, 21)
-        fcfs = LiveDay(lab, 0, 171, "FCFS", config, trace, queue=True)
-        fair = LiveDay(lab, 0, 171, "GA-Fair", config, trace, queue=True)
+        fcfs = LiveDay(lab, 0, 171, "FCFS", config, trace)
+        fair = LiveDay(lab, 0, 171, "GA-Fair", config, trace)
         for day in (fcfs, fair):
             day.advance(21)
         self.assertEqual(fcfs.metrics()["completed"], fair.metrics()["completed"])

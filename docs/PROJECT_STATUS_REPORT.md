@@ -1,43 +1,49 @@
-﻿# Laboratory equipment queue scheduling — project status report
+# Version 2 project status
 
-**12 December 2026 · CSC 171, Introduction to Artificial Intelligence**
+The preparation-aware study completed 180 matched days across six workloads and 1,080 policy-day replays. The desktop includes selectable preparation and uncertainty profiles, machine timelines, request logs and matched comparison exports.
 
-The Python/Tkinter simulator is operational, and its primary synthetic study is complete. Across six workloads, the fairness-aware genetic algorithm (GA-Fair) reduced average waiting relative to first-come, first-served (FCFS). Its clearest benefit relative to shortest processing time (SPT) was that more long requests finished. In five workloads that gain came with a higher fraction of students waiting over two hours. Under low demand, GA-Fair and SPT had identical mean waiting and overall completion.
+- [Version 2 results and limitations](STUDY_RESULTS.md)
+- [Version 2 setup and commands](../README.md)
+- [Version 1 status report](v1/PROJECT_STATUS_REPORT.md)
+- [Version 1 study](v1/STUDY_RESULTS.md)
 
-## Current output
+## Simplification report | 13 December 2026
 
-The latest saved run replayed **one uniform day with 40 arrivals**. GA-Fair averaged 97.18 minutes of waiting, compared with 99.98 for FCFS and 94.38 for SPT. GA-Fair and SPT each had nine students wait over 120 minutes. GA-Fair completed 21 requests, including four of eight long requests. SPT completed 22, including three long requests. This run verifies the end-to-end output and illustrates why an overall completion rate can conceal a difference for long jobs. [Latest comparison](results/research/runs/69eefbe55ada497d83bab163fa25d81e/comparison.csv)
+The starting point was the working tree with both scheduling engines present. The counts include package markers and exclude virtual environments, installed tools and generated outputs. Physical lines include comments and whitespace. The last column excludes blank lines and lines starting with a comment after indentation.
 
-The **held-out study** provides the basis for comparing policies. It contains 30 independent days in each of six conditions, 180 days total and 1,080 policy-day records. All six policies replayed identical arrivals, equipment and realized durations within each day. Waiting runs from arrival to actual start, or to closing for a request that never starts. “Excessive” means strictly more than 120 minutes. “Long” means an estimated duration above 90 minutes. [Primary comparison](results/research/runs/385aeda343114750aafda7bc34479d77/comparison.csv)
+| Scope | Python files | Physical lines | Nonblank, noncomment lines |
+| --- | ---: | ---: | ---: |
+| Application before | 45 | 4,387 | 3,990 |
+| Application after | 29 | 3,573 | 3,248 |
+| Application and tests before | 53 | 5,138 | 4,647 |
+| Application and tests after | 36 | 4,224 | 3,823 |
 
-### What changed under high demand
+Direct runtime dependencies stayed at **3**. NumPy supplies seeded sampling and calculations, Matplotlib renders research figures, and Pillow resizes images in Results. Tkinter comes with the Python distribution used for testing.
 
-| Policy | Mean wait (min) | Wait over 120 min | Long requests completed | All requests completed | Scheduling seconds/day |
-|---|---:|---:|---:|---:|---:|
-| FCFS | 156.86 | 56.62% | 25.92% | 31.75% | 0.004 |
-| SPT | 139.93 | 42.29% | 8.20% | 39.33% | 0.004 |
-| Aging-SPT | 145.90 | 49.38% | 13.23% | 36.50% | 0.004 |
-| GA-Wait | 140.24 | 42.33% | 9.28% | 38.79% | 0.644 |
-| GA-Fair | 143.57 | 48.50% | 12.97% | 37.62% | 2.037 |
-| Random search | 144.03 | 48.46% | 12.60% | 37.54% | 1.809 |
+## What changed
 
-Compared with SPT, GA-Fair increased long-request completion by **4.77 percentage points**. Average wait rose by **3.64 minutes**, and the share waiting over two hours rose by **6.21 percentage points** (descriptive 95% paired bootstrap interval, 5.08 to 7.25). GA-Fair penalizes the *size* of excess waits quadratically. Shortening one extreme delay can improve that objective even when several other students cross the threshold. [Paired intervals](results/research/runs/385aeda343114750aafda7bc34479d77/wait_intervals.csv)
+| Previous structure | Current structure and reason |
+| --- | --- |
+| Two dispatch paths, deadline policies and older genetic search | LiveDay handles interactive use and replay. Removing the old scheduler, EDF and GA-Wait leaves one set of rules for equipment availability and closing. |
+| Separate short policy wrappers and genetic operator files | [Heuristics](../modules/algorithms/heuristics.py) lists four priority orders together. [Search](../modules/algorithms/search.py) places the operators above the generation loop. Random and GA-Fair share starting orders and a distinct-order budget. |
+| Separate profile and statistics modules | Workloads owns return profiles. Comparison calculates paired intervals alongside the daily records they describe. |
+| Separate startup module, duplicated results callbacks and form defaults | The entry point launches Tkinter. Opening an existing run and finishing a new one use the same Results method. Named settings and shared defaults replace positional inputs. The four tabs, policy checkboxes and progress display remain. |
+| Older export branches and variable-probability legacy preset | New exports use the current schema. Session replay needs preparation rules. Historical findings remain in [v1](v1/) and [v2](v2/). |
 
-Compared with Aging-SPT, GA-Fair saved 2.32 minutes per arrival under high demand, while Aging-SPT completed a slightly larger share of long requests. Random search produced similar service outcomes and consumed another 1.988 seconds per day calibrating its search budget beyond the time in the table. The evidence establishes a trade-off. Choosing a policy for a laboratory would require a stated priority among mean wait, prolonged wait and completion. [Six-condition findings and sensitivity results](STUDY_RESULTS.md)
+## Reading and checking the system
 
-## Implementation and verification
+Start with [LiveDay](../modules/scheduling/live_day.py). Follow preview into [projection](../modules/scheduling/projection.py), then read the priority orders and search loop. Return to dispatch to see which assignments actually begin. A projected start may change when a machine becomes free early.
 
-| Area | Current state |
-|---|---|
-| Desktop application | The Live Queue, Request Log, Experiments and Results tabs support live simulation, request inspection, background matched replay and result review. |
-| Scheduling | Six policies share compatibility, nonpreemption and closing rules. GA-Fair evaluates projected final wait, quadratic excess wait and incompletion with weights 0.45, 0.35 and 0.20 over 12 Monte Carlo scenarios by default. |
-| Research outputs | The held-out run contains replayable sessions and event logs, per-day and per-request CSVs, duration-group results, paired intervals and 56 PNG figures. |
-| Sensitivity analysis | Three independent mixed-workload development days were replayed under nine settings. These are 27 day/configuration combinations drawn from three workloads. |
-| Verification | All 18 automated tests passed when rerun for this report. They cover closing-time outcomes, aging, normalized fitness, chromosome validity, hidden inputs, matched replay and search budgets. |
-| Repository | Current implementation and documentation include uncommitted changes and untracked files. Generated runs reside in the Git-ignored `docs/results/` directory. A fresh checkout alone will not reproduce this working-tree snapshot or include the measured output files. |
+Three pieces still require care.
 
-## Limits on the research conclusion
+- The event loop tracks preparation, service and reset separately. A machine can be occupied while its next student is still waiting. Arrival phases preserve the order of manual check-ins made within one simulated minute.
+- The projection evaluates alternatives against shared duration samples. It must keep future arrivals and realized durations hidden. Small-queue exhaustive checks measure how often the limited search finds the best projected order.
+- Experiments keep matched days together for statistical comparisons. Worker processes handle independent days while the Tkinter thread updates progress. The chart code keeps daily averages, request distributions and duration groups separate because each answers a different question.
 
-The workloads are synthetic, and the two-hour threshold is an experimental assumption. Waiting ends at closing, so the simulator measures finite-day delay and failure to start. It cannot establish indefinite starvation. GA-Wait and GA-Fair also differ in how they project machine availability, which limits attribution of their differences to fitness weights alone. Runtime was measured on one host, partly alongside other validation work. The evidence supports reporting workload-specific trade-offs and gives no consistent advantage to genetic search over budget-matched random search.
+## Verification
 
-The application launches with `python main.py`. Run `python -m modules.experiments.study full` to generate a new primary study or `python -m unittest discover -s tests` to repeat verification. [Project setup and output guide](../README.md)
+All 29 tests passed. The fairness test with one busy and one available machine now checks that both searches evaluate all six permutations of three waiting requests.
+
+The primary study used seed 2000000, six workloads and 30 days per workload. Regeneration matched the request fields and realized durations for all 180 saved days. Replaying each saved day under all six policies matched all 1,080 event logs exactly. These checks cover scheduling behavior. Runtime, generated identifiers and rendered image bytes were outside the comparison.
+
+A hidden Tkinter smoke test added two requests, stepped the queue, refreshed the log, ran a one-day comparison with six policies and loaded Results. Visual appearance was not manually reviewed.

@@ -1,18 +1,6 @@
 from dataclasses import dataclass
 
-from modules.config import LAB_MINUTES
-
-
-@dataclass(frozen=True)
-class Request:
-    id: int
-    submission_order: int
-    equipment: str
-    duration: int
-    deadline: int
-    urgency: int
-    show_probability: float
-    overrun_probability: float
+from modules.config import DEFAULT_EARLY, DEFAULT_LATE, DURATION_CHANGE, LAB_MINUTES
 
 
 @dataclass(frozen=True)
@@ -39,52 +27,21 @@ class Lab:
 
 
 @dataclass(frozen=True)
-class Reservation:
-    request: Request
-    machine: Machine
-    start: int
-    end: int
-    buffer: int
-
-
-@dataclass(frozen=True)
-class Schedule:
-    reservations: tuple[Reservation, ...]
-    unscheduled: tuple[Request, ...]
-
-
-@dataclass(frozen=True)
-class Arrival:
-    id: int
-    arrival: int
-    equipment: str
-    duration: int
-    deadline: int
-    urgency: int
-    overrun_probability: float
-
-
-@dataclass(frozen=True)
 class QueueRequest:
     id: int
     arrival: int
     equipment: str
     duration: int
-    overrun_probability: float | None = None
-    overrun_min: float = 0.10
-    overrun_max: float = 0.40
+    overrun_probability: float = DEFAULT_LATE
+    overrun_min: float = DURATION_CHANGE[0]
+    overrun_max: float = DURATION_CHANGE[1]
 
-    early_return_probability: float | None = None
-    early_min: float = 0.10
-    early_max: float = 0.40
+    early_return_probability: float = DEFAULT_EARLY
+    early_min: float = DURATION_CHANGE[0]
+    early_max: float = DURATION_CHANGE[1]
+    configuration: str = "default"
 
     def __post_init__(self):
-        # Older callers supplied only a late probability. Preserve that model.
-        if self.early_return_probability is None:
-            early = 0.20 if self.overrun_probability is None else 0.0
-            object.__setattr__(self, "early_return_probability", early)
-        if self.overrun_probability is None:
-            object.__setattr__(self, "overrun_probability", 0.30)
         validate_service(
             self.early_return_probability,
             self.overrun_probability,
@@ -114,7 +71,8 @@ def return_type(estimate, actual):
 
 @dataclass(frozen=True)
 class Slot:
-    request: Arrival | QueueRequest
+    request: QueueRequest
     machine: Machine
     start: int
     end: int
+    preparation: int = 0

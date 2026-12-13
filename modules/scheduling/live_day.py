@@ -3,16 +3,12 @@ from time import perf_counter
 
 import numpy as np
 
-from modules.config import QUICK_GA
+from modules.config import DEFAULT_GA
 
 from .metrics import calculate_metrics
-from .scheduler import (
-    QUEUE_POLICIES,
-    decode_live,
-    durations,
-    estimated_availability,
-    plan,
-)
+from .monte_carlo import durations
+from .preparation import Preparation
+from .projection import POLICIES, plan_groups
 
 
 class LiveDay:
@@ -21,11 +17,12 @@ class LiveDay:
         lab,
         opening,
         seed=171,
-        policy="GA",
-        config=QUICK_GA,
+        policy="GA-Fair",
+        config=DEFAULT_GA,
         trace=(),
         *,
-        queue=False,
+        preparation=None,
+        diagnostics=None,
     ):
         if (
             not lab.machines
@@ -34,23 +31,16 @@ class LiveDay:
             or opening + lab.minutes > 1440
         ):
             raise ValueError("Choose machines and valid same-day operating hours")
-        if (
-            policy not in ((*QUEUE_POLICIES, "GA") if queue else ("GA", "FCFS", "EDF"))
-            or seed < 0
-        ):
+        if policy not in POLICIES or seed < 0:
             raise ValueError("Invalid policy or seed")
-        if not (
-            1 <= config.elite_count <= config.population_size
-            and 1 <= config.tournament_size <= config.population_size
-            and config.generations >= 0
-            and config.monte_carlo_runs >= 1
-            and 0 <= config.mutation_rate <= 1
-            and 0 <= config.crossover_rate <= 1
-        ):
-            raise ValueError("Invalid GA configuration")
-        if queue:
-            config.prolonged_threshold(lab.minutes)
-        self.queue = queue
+        config.prolonged_threshold(lab.minutes)
+        self.preparation = preparation or {}
+        self.diagnostics = diagnostics
+        self.states = {m.id: "default" for m in lab.machines}
+        self.resets = {}
+        self.preparing = {}
+        self.setup_minutes = {}
+        self.reset_minutes = {}
         self.decisions = []
         self.phases = {}
         self.dispatch_minute = None
@@ -88,21 +78,13 @@ class LiveDay:
             or r.id in self.requests
             or r.id < 1
             or r.duration <= 0
-            or (not self.queue and not self.now <= r.deadline <= self.closing)
-            or (not self.queue and not 1 <= r.urgency <= 5)
-            or not 0
-            <= getattr(r, "overrun_min", 0.10)
-            <= getattr(r, "overrun_max", 0.40)
-            or not 0 <= r.overrun_probability <= 1
             or r.equipment not in {m.equipment for m in self.lab.machines}
         ):
-            raise ValueError(
-                "Check request ID, arrival, equipment, duration, deadline and urgency"
-            )
+            raise ValueError("Check request ID, arrival, equipment, and duration")
         if actual is None:
             rng = np.random.default_rng([self.seed, 1, r.id])
             actual = int(durations(r, rng, 1)[0])
-        if actual < 1 or (not self.queue and actual < r.duration):
+        if actual < 1:
             raise ValueError("Invalid realized service duration")
 
         self.actual[r.id] = actual
@@ -120,32 +102,27 @@ class LiveDay:
                 "evaluations": 0,
                 "matched_budget": 0,
                 "improved": 0,
-                "calibration_seconds": 0.0,
             }
-            self._preview = plan(
+            self._preview = plan_groups(
                 self.policy,
                 self.waiting.values(),
                 self.lab.machines,
                 self.running,
+                self.resets,
+                self.states,
+                self.preparation,
                 self.now,
                 self.closing,
+                self.lab.minutes,
                 self.seed,
                 self.config,
-                self.queue,
                 stats,
-                self.lab.minutes,
+                self.diagnostics,
             )
-            stats["seconds"] = perf_counter() - start - stats["calibration_seconds"]
+            stats["seconds"] = perf_counter() - start
             self.runtime += stats["seconds"]
-            if self.queue:
-                self.decisions.append(stats)
+            self.decisions.append(stats)
         return self._preview
-
-    def displayed_plan(self):
-        order = [slot.request for slot in self.preview()]
-        ready = estimated_availability(self.lab.machines, self.running, self.now)
-
-        return decode_live(order, self.lab.machines, ready, self.closing)
 
     def dispatch(self):
         if self.dispatch_minute != self.now:
@@ -156,10 +133,16 @@ class LiveDay:
             if slot.start == self.now and slot.machine.id not in self.running:
                 r, machine = slot.request, slot.machine.id
                 self.waiting.pop(r.id)
-                self.starts[r.id] = self.now
-                self.running[machine] = (r, self.now)
-                self._ends[machine] = self.now + self.actual[r.id]
-                self.record("started", r, machine)
+                start = self.now + slot.preparation
+                self.running[machine] = (r, start)
+                self._ends[machine] = start + self.actual[r.id]
+                self.setup_minutes[r.id] = slot.preparation
+                if slot.preparation:
+                    self.preparing[machine] = start
+                    self.record("preparing", r, machine)
+                else:
+                    self.starts[r.id] = start
+                    self.record("started", r, machine)
 
         self._preview = [
             slot for slot in self._preview if slot.request.id in self.waiting
@@ -179,12 +162,28 @@ class LiveDay:
                 self.now = target
                 return
             self.now = event
+            for machine in sorted(self.resets):
+                if self.resets[machine] == event:
+                    del self.resets[machine]
+                    self.states[machine] = "default"
+            for machine in sorted(self.preparing):
+                if self.preparing[machine] == event:
+                    del self.preparing[machine]
+                    job, _ = self.running[machine]
+                    self.starts[job.id] = event
+                    self.record("started", job, machine)
             for machine in sorted(self.running):
                 if self._ends[machine] == event:
                     r, _ = self.running.pop(machine)
                     del self._ends[machine]
                     self.outcomes[r.id] = "completed"
                     self.record("completed", r, machine)
+                    rule = self.preparation.get(r.equipment, Preparation())
+                    self.states[machine] = rule.after(r.configuration)
+                    if rule.reset and event < self.closing:
+                        self.resets[machine] = min(self.closing, event + rule.reset)
+                        self.reset_minutes[r.id] = self.resets[machine] - event
+                        self.record("reset", r, machine)
             self._receive()
             self._preview = None
 
@@ -207,7 +206,15 @@ class LiveDay:
             self.dispatch()
 
     def next_event(self):
-        return min([self.closing, *self._future, *self._ends.values()])
+        return min(
+            [
+                self.closing,
+                *self._future,
+                *self._ends.values(),
+                *self.preparing.values(),
+                *self.resets.values(),
+            ]
+        )
 
     def waiting_minutes(self):
         return sum(

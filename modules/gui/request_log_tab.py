@@ -1,10 +1,9 @@
-import json
 import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, ttk
 
 from modules.experiments.exports import load_json, write_csv
-from modules.experiments.sessions import QUEUE_SERVICE_FIELDS, tables
+from modules.experiments.sessions import SERVICE_FIELDS, tables
 
 from .table import Table
 
@@ -46,13 +45,15 @@ class RequestLogTab(ttk.Frame):
     def log_rows(self):
         if self.selected.get() == "Current day":
             record = self.workspace.record
-            slots = self.workspace.day.displayed_plan()
+            slots = self.workspace.day.preview()
         else:
-            record = json.loads(
-                load_json(self.workspace.sessions / (self.selected.get() + ".json"))
+            record = load_json(
+                self.workspace.sessions / (self.selected.get() + ".json")
             )
             slots = ()
-        return tables(record, record.get("policy", "GA"), record["events"], slots)[1]
+        if record.get("preparation") is None:
+            return []
+        return tables(record, record["policy"], record["events"], slots)[1]
 
     def show_log(self):
         fields = (
@@ -60,6 +61,9 @@ class RequestLogTab(ttk.Frame):
             "request_id",
             "source",
             "equipment",
+            "configuration",
+            "preparation_minutes",
+            "reset_minutes",
             "duration_minutes",
             "actual_duration",
             "duration_difference",
@@ -83,6 +87,4 @@ class RequestLogTab(ttk.Frame):
         )
         if path:
             rows = self.log_rows()
-            write_csv(
-                Path(path), rows[0].keys() if rows else QUEUE_SERVICE_FIELDS, rows
-            )
+            write_csv(Path(path), rows[0].keys() if rows else SERVICE_FIELDS, rows)
