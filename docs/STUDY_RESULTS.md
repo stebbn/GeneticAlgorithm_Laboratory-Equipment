@@ -109,6 +109,8 @@ Changes below are GA-Fair minus comparator, with descriptive 95% paired percenti
 
 Report the trade-off between incidence, severity, long service and runtime. The results concern finite-day starvation risk. The model omits shared technicians, cross-equipment precedence and carryover. Separate equipment optimization depends on those assumptions. Real scheduling recommendations require local setup and service measurements and an agreed value for delay reduction.
 
-The repository includes the [method and commands](../README.md), [historical report](v1/STUDY_RESULTS.md) and a compact evidence folder. The raw run is stored locally under `results/research/runs/de3147901c324442ab3949038e821693`. Development outputs use `results/research/development/e7937992a29d45e1a7f537c9eac04212`.
+[Download the complete primary run](v2/primary_run.zip) (5.8 MB). The archive contains the original protocol, nine CSV tables, 62 figures and 180 simulated days with session files and policy event logs. Extract it and open the folder `de3147901c324442ab3949038e821693` in the Results tab. Pair policies by `session_id` and requests by `session_id` plus `request_id`.
+
+The [method and commands](../README.md) describe how to reproduce the study. The original protocol does not record the generating Git revision. The [historical report](v1/STUDY_RESULTS.md) and development run `e7937992a29d45e1a7f537c9eac04212` are separate from the primary run.
 
 [All workload means](v2/comparison.csv) | [Paired intervals](v2/wait_intervals.csv) | [Search diagnostics](v2/diagnostics.csv) | [Development outcomes](v2/development.csv)

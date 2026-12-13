@@ -54,4 +54,4 @@ Select a preset in Experiments and edit the fractions if needed. CLI overrides a
 3. [Budgeted search](modules/algorithms/search.py) scores distinct request orders. The same file contains tournament selection, order crossover, swap mutation and the generation loop. Exhaustive diagnostics run separately from production decisions.
 4. [Comparison](modules/experiments/comparison.py) exports requests, service outcomes, decision statistics, policy metrics, duration groups, daily summaries, paired differences and bootstrap intervals. Timing includes the selected policy's search. Version 2 Random needs no GA calibration.
 
-Read the [Version 2 study](docs/STUDY_RESULTS.md) and [Version 1 archive](docs/v1/STUDY_RESULTS.md). Generated sessions and raw outputs are local and Git-ignored.
+Read the [Version 2 study](docs/STUDY_RESULTS.md), download its [primary run](docs/v2/primary_run.zip), or browse the [Version 1 archive](docs/v1/STUDY_RESULTS.md). Newly generated sessions and runs stay local and Git-ignored.
