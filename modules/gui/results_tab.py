@@ -50,6 +50,46 @@ def export_run(source, target):
         staged.rename(target)
 
 
+class ChartPreview(tk.Canvas):
+    def __init__(self, parent):
+        super().__init__(parent, width=1, height=1, highlightthickness=0, bg="white")
+        self.picture = self.create_image(0, 0)
+        self.source = None
+        self.pending = None
+        self.bind("<Configure>", self.schedule_resize)
+        self.bind("<Destroy>", self.cancel_resize)
+
+    def load(self, path):
+        from PIL import Image
+
+        with Image.open(path) as source:
+            self.source = source.copy()
+        self.schedule_resize()
+
+    def cancel_resize(self, event=None):
+        if self.pending is not None:
+            self.after_cancel(self.pending)
+            self.pending = None
+
+    def schedule_resize(self, event=None):
+        self.cancel_resize()
+        self.pending = self.after(70, self.resize)
+
+    def resize(self):
+        from PIL import Image, ImageOps, ImageTk
+
+        self.pending = None
+        width, height = self.winfo_width(), self.winfo_height()
+        if self.source is None or min(width, height) <= 1:
+            return
+        fitted = ImageOps.contain(
+            self.source, (width, height), Image.Resampling.LANCZOS
+        )
+        self.image = ImageTk.PhotoImage(fitted, master=self)
+        self.coords(self.picture, width / 2, height / 2)
+        self.itemconfigure(self.picture, image=self.image)
+
+
 class ResultsTab(ttk.Frame):
     def __init__(self, parent, workspace):
         super().__init__(parent, padding=8)
@@ -74,15 +114,17 @@ class ResultsTab(ttk.Frame):
             ("Export run…", self.export_results),
         ):
             ttk.Button(bar, text=title, command=action).pack(side="left")
-        self.graph = ttk.Label(self, anchor="center")
+        self.graph = ChartPreview(self)
         self.graph_overview = ttk.Frame(self)
-        self.graph_overview.pack(fill="x")
+        self.graph_overview.pack_propagate(False)
+        self.bind("<Configure>", self.resize_overview)
         self.overview_run = None
         self.result_table = Table(self)
 
-    def show_graph_overview(self):
-        from PIL import Image, ImageTk
+    def resize_overview(self, event):
+        self.graph_overview.configure(height=max(1, int(event.height * 0.42)))
 
+    def show_graph_overview(self):
         if self.overview_run != self.workspace.result:
             for widget in self.graph_overview.winfo_children():
                 widget.destroy()
@@ -90,27 +132,20 @@ class ResultsTab(ttk.Frame):
                 path = self.workspace.result / name
                 if not path.is_file():
                     continue
-                with Image.open(path) as source:
-                    source.thumbnail(
-                        (
-                            min(
-                                520,
-                                max(220, self.workspace.root.winfo_width() // 2 - 32),
-                            ),
-                            260,
-                        ),
-                        Image.Resampling.LANCZOS,
+                preview = ChartPreview(self.graph_overview)
+                preview.configure(cursor="hand2", takefocus=True)
+                for trigger in ("<Button-1>", "<Return>", "<space>"):
+                    preview.bind(
+                        trigger,
+                        lambda event, filename=name: self.select_result(filename),
                     )
-                    image = ImageTk.PhotoImage(source)
-                button = ttk.Button(
-                    self.graph_overview,
-                    image=image,
-                    command=lambda filename=name: self.select_result(filename),
-                )
-                button.image = image
-                button.pack(side="left", expand=True)
+                preview.pack(side="left", fill="both", expand=True, padx=3)
+                preview.load(path)
             self.overview_run = self.workspace.result
-        self.graph_overview.pack(fill="x", before=self.result_table)
+        if self.graph_overview.winfo_children():
+            self.graph_overview.pack(fill="x", before=self.result_table)
+        else:
+            self.graph_overview.pack_forget()
 
     def select_result(self, filename):
         self.file.set(filename)
@@ -125,19 +160,7 @@ class ResultsTab(ttk.Frame):
             )
             self.picker.configure(values=files)
             if self.file.get().endswith(".png"):
-                from PIL import Image, ImageTk
-
-                with Image.open(self.workspace.result / self.file.get()) as source:
-                    preview = source.copy()
-                preview.thumbnail(
-                    (
-                        max(400, self.workspace.root.winfo_width() - 60),
-                        max(300, self.workspace.root.winfo_height() - 140),
-                    ),
-                    Image.Resampling.LANCZOS,
-                )
-                self.preview_image = ImageTk.PhotoImage(preview)
-                self.graph.configure(image=self.preview_image)
+                self.graph.load(self.workspace.result / self.file.get())
                 self.graph_overview.pack_forget()
                 self.result_table.pack_forget()
                 self.graph.pack(fill="both", expand=True)

@@ -8,13 +8,12 @@ from .genetic.fitness import FitnessCache
 
 
 def order_requests(search):
-    evaluate = make_fitness(search)
     start = perf_counter()
-    budget, initial = evolve(search, evaluate, calibrate=True)  # type: ignore
+    budget, initial = evolve(search, make_fitness(search), calibrate=True)  # type: ignore
     if search.stats is not None:
         search.stats["calibration_seconds"] = perf_counter() - start
     rng = np.random.default_rng([search.seed, 3, search.now])
-    score = FitnessCache(evaluate)
+    score = FitnessCache(make_fitness(search))
     for order in search.seeds:
         score(order)
     base = tuple(search.requests)

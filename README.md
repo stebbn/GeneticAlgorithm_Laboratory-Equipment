@@ -32,6 +32,12 @@ Each decision reuses request-specific samples and caches permutation scores. For
 
 Random first measures the number of distinct permutations evaluated by a GA on its own current queue, then spends that budget on seeded and random permutations. Its calibration time is exported separately. Add calibration to scheduling seconds to measure online deployment cost. Different policies can reach different states and budgets. Timing varies with hardware and concurrent processes.
 
+## Experiment speed
+
+The desktop app uses up to six worker processes for batches of six or more days. Each worker replays a full day. The progress bar counts days collected in input order, so a busy day can delay the next update. The CLI runs sequentially for timing comparisons. Check the worker count in protocol.json when comparing execution times.
+
+For a short demonstration, set Days per condition to 1 and run all six scenarios. The default of 30 gives 180 days for the full comparison.
+
 ## Run the experiments
 
 From the project root in the Python environment used to launch the app:

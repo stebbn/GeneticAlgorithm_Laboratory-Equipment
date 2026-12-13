@@ -1,5 +1,4 @@
-"""Coordinate the four tabs and run experiments outside the Tk event loop."""
-
+import os
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from queue import SimpleQueue
@@ -79,6 +78,8 @@ class ResearchWindow:
         self.exp.status.set("Preparing experiment...")
         self.updates = SimpleQueue()
 
+        workers = min(6, max(1, (os.cpu_count() or 2) - 1)) if days >= 6 else 1
+
         def report(day_index, position, policy_count, stage):
             if policy_count:
                 fraction = (day_index + position / policy_count) / days
@@ -86,12 +87,16 @@ class ResearchWindow:
                     f"Day {day_index + 1:,} of {days:,}   |   {stage}   |   "
                     f"Policy {position + 1} of {policy_count}"
                 )
+                if workers > 1:
+                    message = f"{day_index:,} of {days:,} days collected   |   {stage}"
                 self.updates.put((fraction * 100, message))
             else:
                 self.updates.put((None, stage))
 
         self.future = self.pool.submit(
-            lambda: compare_records(records(), self.storage / "runs", progress=report)
+            lambda: compare_records(
+                records(), self.storage / "runs", progress=report, workers=workers
+            )
         )
         self.root.after(100, self.poll)
 

@@ -1,4 +1,6 @@
 import platform
+from collections import deque
+from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 from uuid import uuid4
 
@@ -18,23 +20,52 @@ from .sessions import (
 from .statistics import write_intervals
 
 
-def compare_records(records, root, selected=None, *, progress=None):
+def replay_day(record, selected):
+    """Run one independent day in a worker. Only the parent writes results."""
+    policies = policies_for(record, selected)
+    return [replay(record, policy) for policy in policies]
+
+
+def policies_for(record, selected):
+    if record.get("version", 1) == 2:
+        return selected or record.get("policies") or QUEUE_POLICIES
+    return ("GA", "FCFS", "EDF")
+
+
+def matched_days(records, selected, workers):
+    if workers <= 1:
+        for record in records:
+            yield record, None
+        return
+
+    # Limit queued work and collect in seed order for reproducible exports.
+    pending = deque()
+    with ProcessPoolExecutor(max_workers=workers) as pool:
+        for record in records:
+            pending.append((record, pool.submit(replay_day, record, selected)))
+            if len(pending) >= workers * 2:
+                yield pending.popleft()
+        yield from pending
+
+
+def compare_records(records, root, selected=None, *, progress=None, workers=1):
     path = Path(root) / uuid4().hex
     path.mkdir(parents=True)
     requests, outcomes, metrics, differences = [], [], [], []
     decisions, groups, conditions = [], [], []
-    for index, record in enumerate(records):
+    for index, (record, future) in enumerate(matched_days(records, selected, workers)):
         sid = record["session_id"]
         folder = path / f"day-{index + 1:03d}"
         folder.mkdir()
         save_json(folder / "session.json", record)
         values = {}
         queue = record.get("version", 1) == 2
-        policies = (
-            (selected or record.get("policies") or QUEUE_POLICIES)
-            if queue
-            else ("GA", "FCFS", "EDF")
-        )
+        policies = policies_for(record, selected)
+        if future and progress:
+            progress(
+                index, 0, 1, f"{record.get('condition', 'Replay')} / {workers} workers"
+            )
+        days = future.result() if future else None
         reference = (
             "GA-Fair"
             if queue and "GA-Fair" in policies
@@ -43,10 +74,10 @@ def compare_records(records, root, selected=None, *, progress=None):
             else policies[0]
         )
         for position, policy in enumerate(policies):
-            if progress:
+            if progress and days is None:
                 scenario = record.get("condition", "Replay")
                 progress(index, position, len(policies), f"{scenario} / {policy}")
-            day = replay(record, policy)
+            day = days[position] if days is not None else replay(record, policy)
             arrivals, rows = tables(record, policy, day.events)
             if policy == reference:
                 requests.extend(arrivals)
@@ -164,6 +195,7 @@ def compare_records(records, root, selected=None, *, progress=None):
             path / "protocol.json",
             {
                 "version": 3,
+                "workers": workers,
                 "python": platform.python_version(),
                 "numpy": np.__version__,
                 "platform": platform.platform(),
