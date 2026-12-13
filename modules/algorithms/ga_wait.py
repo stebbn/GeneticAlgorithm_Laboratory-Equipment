@@ -4,6 +4,10 @@ from .genetic.evolution import evolve
 
 
 def order_requests(search):
+    if search.queue and search.config.shared_projection:
+        from .ga_fair import make_fitness as shared_fitness
+
+        return evolve(search, shared_fitness(search))
     return evolve(search, make_fitness(search))
 
 

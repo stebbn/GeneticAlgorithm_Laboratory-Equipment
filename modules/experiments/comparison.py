@@ -194,7 +194,7 @@ def compare_records(records, root, selected=None, *, progress=None, workers=1):
         save_json(
             path / "protocol.json",
             {
-                "version": 3,
+                "version": 4,
                 "workers": workers,
                 "python": platform.python_version(),
                 "numpy": np.__version__,

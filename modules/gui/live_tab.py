@@ -110,7 +110,7 @@ class LiveTab(ttk.Frame):
                     "ID",
                     "Equipment",
                     "Requested at",
-                    "Use (min)",
+                    "Estimate (min)",
                     "Wait so far (min)",
                     "Plan position",
                     "Status",
@@ -187,10 +187,13 @@ class LiveTab(ttk.Frame):
                 day.now,
                 self.kind.get(),
                 int(self.duration.get()),
-                0.25,
+                0.30,
+                early_return_probability=0.20,
             )
+            day.add(r)
             for simulation in self.days.values():
-                simulation.add(r)
+                if simulation is not day:
+                    simulation.add(r, day.actual[r.id])
             self.next_manual_id += 1
         except ValueError as exc:
             messagebox.showerror("Join queue", str(exc))
@@ -225,6 +228,12 @@ class LiveTab(ttk.Frame):
         target = self.day.now + 1
         for day in self.days.values():
             day.advance(target)
+            if (
+                day.now < day.closing
+                and day.events
+                and day.events[-1]["time"] == day.now
+            ):
+                day.dispatch()
 
         if self.day.now < self.day.closing:
             self.schedule_tick()
@@ -237,6 +246,12 @@ class LiveTab(ttk.Frame):
         target = min(day.next_event() for day in self.days.values())
         for day in self.days.values():
             day.advance(target)
+            if (
+                day.now < day.closing
+                and day.events
+                and day.events[-1]["time"] == day.now
+            ):
+                day.dispatch()
         self.refresh()
 
     def refresh(self):

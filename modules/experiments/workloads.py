@@ -1,8 +1,19 @@
 import numpy as np
 
 from modules.config import DISRUPTIONS
-from modules.scheduling.models import Arrival, QueueRequest
+from modules.scheduling.models import Arrival, QueueRequest, validate_service
 from modules.scheduling.monte_carlo import durations
+
+
+PROFILES = {
+    "original": (0.0, 0.30),
+    "balanced": (0.20, 0.30),
+    "symmetric": (0.25, 0.25),
+    "early-dominant": (0.40, 0.20),
+    "overrun-dominant": (0.10, 0.50),
+    "deterministic": (0.0, 0.0),
+    "legacy": (0.0, None),
+}
 
 
 def clock_minutes(value):
@@ -25,6 +36,9 @@ def workload(
     duration_range=(30, 105),
     probability=None,
     magnitude=None,
+    profile="balanced",
+    early_probability=None,
+    reduction=(0.1, 0.4),
 ):
     if count < 0 or closing <= opening:
         raise ValueError("Check request count and operating hours")
@@ -40,6 +54,16 @@ def workload(
         raise ValueError("Probability must be between zero and one")
     if magnitude is not None and not 0 <= magnitude[0] <= magnitude[1]:
         raise ValueError("Overrun fractions must be ordered and nonnegative")
+    default_early, default_late = PROFILES[profile]
+    early = default_early if early_probability is None else early_probability
+    late = default_late if probability is None else probability
+    bounds = magnitude or (
+        (0.20, 0.85)
+        if pattern == "uncertain" and profile != "deterministic"
+        else (0.10, 0.40)
+    )
+    max_late = 0.85 if pattern == "uncertain" else 0.35
+    validate_service(early, max_late if late is None else late, reduction, bounds)
     rng = np.random.default_rng([seed, 0])
     trace = []
 
@@ -77,14 +101,17 @@ def workload(
             probability_range = (
                 (0.55, 0.85) if pattern == "uncertain" else DISRUPTIONS["moderate"][1]
             )
-            probability_value = (
-                rng.uniform(*probability_range) if probability is None else probability
-            )
-            bounds = magnitude or (
-                (0.20, 0.85) if pattern == "uncertain" else (0.10, 0.40)
-            )
+            sampled_late = rng.uniform(*probability_range)
+            probability_value = sampled_late if late is None else late
             r = QueueRequest(
-                i, arrival, equipment, duration, float(probability_value), *bounds
+                i,
+                arrival,
+                equipment,
+                duration,
+                float(probability_value),
+                *bounds,
+                early,
+                *reduction,
             )
         else:
             r = Arrival(

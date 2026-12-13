@@ -85,11 +85,15 @@ def plan(
     )
     aging = aging_spt.order_requests(arrival_order, now, config.aging_constant)
     fair = queue and method in ("GA", "GA-Fair", "Random")
+    earliest = ready.copy()
+    if queue and config.shared_projection:
+        for machine in running:
+            earliest[machine] = now + 1
     feasible = [
         r
         for r in arrival_order
         if any(
-            m.equipment == r.equipment and ready[m.id] + r.duration <= closing
+            m.equipment == r.equipment and earliest[m.id] + r.duration <= closing
             for m in machines
         )
     ]

@@ -6,7 +6,7 @@ from itertools import groupby
 
 from modules.config import GAConfig
 from modules.scheduling.live_day import LiveDay
-from modules.scheduling.models import Lab
+from modules.scheduling.models import Lab, return_type
 from modules.scheduling.rolling import Arrival, QueueRequest
 
 
@@ -32,6 +32,7 @@ def snapshot(day, session_id, random_count):
                 {
                     "request": asdict(day.requests[i]),
                     "actual": day.actual[i],
+                    "outcome": return_type(day.requests[i].duration, day.actual[i]),
                     "source": "random" if i <= random_count else "manual",
                     "phase": day.phases[i] if day.queue else phase,
                 }
@@ -92,6 +93,9 @@ QUEUE_SERVICE_FIELDS = (
     "excessive",
     "duration_group",
     "service_minutes",
+    "actual_duration",
+    "duration_difference",
+    "return_type",
 )
 
 
@@ -145,6 +149,13 @@ def tables(record, policy, events, slots=()):
             )
             wait = outcomes[-1]["wait_minutes"]
             outcomes[-1].update(
+                actual_duration=item["actual"] if finish is not None else None,
+                duration_difference=item["actual"] - r.duration
+                if finish is not None
+                else None,
+                return_type=return_type(r.duration, item["actual"])
+                if finish is not None
+                else None,
                 excess_wait=max(0, wait - threshold),
                 excessive=wait > threshold,
                 duration_group=config.band(r.duration),
@@ -169,7 +180,7 @@ def replay(record, policy):
         record["opening"],
         record["seed"],
         policy,
-        GAConfig(**record["ga"]),
+        GAConfig(**{"shared_projection": False, **record["ga"]}),
         queue=queue,
     )
     for (minute, phase), batch in groupby(

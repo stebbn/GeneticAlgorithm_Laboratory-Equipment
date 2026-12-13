@@ -80,6 +80,8 @@ def make_fitness(search):
             penalty_sum += penalty
             finished += completed
 
+        if not search.fair:
+            return all_wait - wait_sum, finished
         return -(
             config.wait_weight * wait_sum / (observations * horizon)
             + config.starvation_weight * penalty_sum / observations

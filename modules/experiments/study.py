@@ -6,7 +6,7 @@ from uuid import uuid4
 
 from modules.config import CAPACITIES, QUICK_GA, RESULTS
 from modules.experiments.research import compare_records, snapshot
-from modules.experiments.workloads import workload
+from modules.experiments.workloads import PROFILES, workload
 from modules.scheduling.live_day import LiveDay
 from modules.scheduling.models import Lab
 from modules.scheduling.scheduler import QUEUE_POLICIES
@@ -35,9 +35,21 @@ def records(
     short_ratio=0.5,
     probability=None,
     magnitude=None,
+    profile="balanced",
+    early_probability=None,
+    reduction=(0.1, 0.4),
     duration_range=(30, 105),
 ):
     machines = machines or CAPACITIES["limited"]
+    preset_early, preset_late = PROFILES[profile]
+    custom = (
+        early_probability not in (None, preset_early)
+        or probability not in (None, preset_late)
+        or magnitude is not None
+        or tuple(reduction) != (0.1, 0.4)
+    )
+    profile_label = f"{profile} (custom)" if custom else profile
+    config = replace(config, shared_projection=profile != "legacy")
     lab = Lab.from_counts(machines, horizon)
     for pattern in patterns:
         n = (
@@ -60,18 +72,24 @@ def records(
                 short_ratio=short_ratio,
                 probability=probability,
                 magnitude=magnitude,
+                profile=profile,
+                early_probability=early_probability,
+                reduction=reduction,
                 duration_range=duration_range,
             )
             day = LiveDay(lab, opening, day_seed, "FCFS", config, trace, queue=True)
             day.advance(opening + horizon)
             record = snapshot(day, uuid4().hex, n)
             record.update(
-                condition=" ".join(filter(None, (pattern, label))),
+                condition=" ".join(filter(None, (pattern, profile_label, label))),
+                profile=profile,
                 policies=list(policies),
                 generator={
                     "pattern": pattern,
                     "count": n,
                     "short_ratio": short_ratio,
+                    "early_probability": early_probability,
+                    "reduction": reduction,
                     "probability": probability,
                     "magnitude": magnitude,
                     "duration_range": duration_range,
@@ -110,6 +128,10 @@ def main():
     parser.add_argument("--capacity", choices=CAPACITIES, default="limited")
     parser.add_argument("--short-ratio", type=float, default=0.5)
     parser.add_argument("--duration-range", type=int, nargs=2, default=(30, 105))
+    parser.add_argument("--workers", type=int, default=1)
+    parser.add_argument("--profile", choices=PROFILES, default="balanced")
+    parser.add_argument("--early-probability", type=float)
+    parser.add_argument("--reduction", type=float, nargs=2, default=(0.1, 0.4))
     parser.add_argument("--probability", type=float)
     parser.add_argument("--magnitude", type=float, nargs=2)
     parser.add_argument("--population", type=int, default=10)
@@ -170,11 +192,19 @@ def main():
                 label=name,
                 short_ratio=args.short_ratio,
                 probability=args.probability,
+                profile=args.profile,
+                early_probability=args.early_probability,
+                reduction=args.reduction,
                 magnitude=args.magnitude,
                 duration_range=args.duration_range,
             )
 
-    print(compare_records(sessions(), RESULTS / "research" / "runs"), flush=True)
+    print(
+        compare_records(
+            sessions(), RESULTS / "research" / "runs", workers=args.workers
+        ),
+        flush=True,
+    )
 
 
 if __name__ == "__main__":

@@ -1,6 +1,32 @@
 import numpy as np
 
 
+def service_metrics(day, ids, prefix):
+    estimates = np.array([day.requests[i].duration for i in ids])
+    actual = np.array([day.actual[i] for i in ids])
+    errors = actual - estimates
+    values = {
+        "count": len(ids),
+        "saved_minutes": int(np.maximum(0, -errors).sum()),
+        "additional_minutes": int(np.maximum(0, errors).sum()),
+    }
+    for name, mask in (
+        ("early", errors < 0),
+        ("normal", errors == 0),
+        ("late", errors > 0),
+    ):
+        values[name + "_count"] = int(mask.sum())
+        values[name + "_rate"] = float(mask.mean()) if len(ids) else None
+    for name, data in (
+        ("estimated", estimates),
+        ("realized", actual),
+        ("absolute_error", abs(errors)),
+        ("signed_error", errors),
+    ):
+        values["mean_" + name] = float(data.mean()) if len(ids) else None
+    return {prefix + "_" + key: value for key, value in values.items()}
+
+
 def calculate_metrics(day):
     total = len(day.requests)
     completed = [e for e in day.events if e["event"] == "completed"]
@@ -19,6 +45,14 @@ def calculate_metrics(day):
             min(day.actual[i], day.closing - start) for i, start in day.starts.items()
         )
         return {
+            **service_metrics(day, list(day.requests), "generated"),
+            **service_metrics(day, [e["request"] for e in completed], "observed"),
+            "never_started_rate": (total - len(day.starts)) / total if total else None,
+            "mean_squared_excess_wait": float(
+                (np.maximum(0, waits - threshold) ** 2).mean()
+            )
+            if total
+            else None,
             "median_wait_minutes": float(np.median(waits)) if total else None,
             "max_wait_minutes": int(waits.max()) if total else None,
             "p90_wait_minutes": float(np.percentile(waits, 90)) if total else None,

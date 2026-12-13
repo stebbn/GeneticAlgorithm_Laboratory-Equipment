@@ -110,6 +110,20 @@ def fairness_figures(folder):
         "completion_rate",
         "scheduling_seconds",
     )
+    if "observed_early_rate" in metrics[0]:
+        columns += (
+            "generated_early_rate",
+            "generated_normal_rate",
+            "generated_late_rate",
+            "observed_early_rate",
+            "observed_normal_rate",
+            "observed_late_rate",
+            "observed_mean_absolute_error",
+            "observed_saved_minutes",
+            "observed_additional_minutes",
+            "mean_squared_excess_wait",
+            "never_started_rate",
+        )
     policies = list(dict.fromkeys(r["policy"] for r in metrics))
 
     def average(rows, key):
@@ -151,7 +165,9 @@ def fairness_figures(folder):
                 )
         for metric in columns:
             dimension = (
-                "Efficiency"
+                "Service"
+                if metric.startswith(("observed_", "generated_"))
+                else "Efficiency"
                 if metric in ("mean_wait_minutes", "completion_rate")
                 else "Computation"
                 if metric == "scheduling_seconds"
@@ -262,6 +278,28 @@ def fairness_figures(folder):
             ax.set_ylabel("Mean best fitness across search decisions")
             fig.savefig(path)
 
+        if "observed_early_rate" in metrics[0]:
+            fig, ax, path = figure("returns", "Generated vs completed returns")
+            labels = ["Generated", *policies]
+            base = [0.0] * len(labels)
+            for outcome, color in (
+                ("early", "#217b67"),
+                ("normal", "#8ca5c6"),
+                ("late", "#d69136"),
+            ):
+                rates = [average(rows, "generated_" + outcome + "_rate")]
+                rates.extend(
+                    average(daily[p], "observed_" + outcome + "_rate") for p in policies
+                )
+                ax.bar(
+                    labels, rates, bottom=base, label=outcome.capitalize(), color=color
+                )
+                base = [a + b for a, b in zip(base, rates)]
+            ax.set_ylabel("Mean daily fraction")
+            ax.set_ylim(0, 1.18)
+            ax.tick_params(axis="x", labelsize=8)
+            ax.legend(ncols=3, loc="upper center")
+            fig.savefig(path)
         plot_wait_tails()
         plot_wait_distribution()
         plot_duration_groups()

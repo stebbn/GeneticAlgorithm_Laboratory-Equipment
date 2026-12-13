@@ -8,6 +8,8 @@ from modules.config import QUICK_GA
 from modules.experiments.exports import load_json
 from modules.experiments.study import SCENARIOS
 from modules.experiments.study import records as study_records
+from modules.experiments.workloads import PROFILES
+from modules.scheduling.models import validate_service
 from modules.scheduling.scheduler import QUEUE_POLICIES
 
 
@@ -16,7 +18,7 @@ WORKLOAD_HELP = {
     "high": "Twice the base arrivals per day to test congestion.",
     "mixed": "A mix of short and long requests tests how each group fares.",
     "stress": "Long jobs arrive first. Short jobs keep arriving to test postponement.",
-    "uncertain": "Jobs overrun their estimates more often and by larger amounts.",
+    "uncertain": "Default overruns add 20–85% of estimated time.",
     "low": "One quarter of the base arrivals per day, rounded down.",
 }
 
@@ -28,20 +30,25 @@ class ExperimentsTab(ttk.Frame):
         replay = ttk.LabelFrame(self, text="Replay a completed day", padding=8)
         replay.pack(fill="x")
         ttk.Button(
-            replay, text="Compare current day",
+            replay,
+            text="Compare current day",
             command=lambda: self.compare_saved(self.workspace.current_path),
         ).pack(side="left")
         ttk.Button(replay, text="Compare saved day...", command=self.choose_day).pack(
             side="left", padx=8
         )
-        ttk.Label(replay, text="Replay the recorded requests and settings under each policy.",
-                  wraplength=470).pack(side="left")
+        ttk.Label(
+            replay,
+            text="Replay the recorded requests and settings under each policy.",
+            wraplength=470,
+        ).pack(side="left")
 
         form = ttk.LabelFrame(self, text="Generate new days", padding=10)
         form.pack(fill="x", pady=12)
         form.columnconfigure(2, weight=1)
         ttk.Label(
-            form, text="Each policy gets the same arrivals and actual service times. "
+            form,
+            text="Each policy gets the same arrivals and actual service times. "
             "Equipment and opening hours come from Live Queue.",
             wraplength=820,
         ).grid(row=0, columnspan=3, sticky="w", pady=(0, 10))
@@ -51,7 +58,8 @@ class ExperimentsTab(ttk.Frame):
                 ("Starting seed", "171"),
                 ("Days per condition", "30"),
                 ("Base arrivals per day", "40"),
-            ), start=1
+            ),
+            start=1,
         ):
             ttk.Label(form, text=label).grid(row=i, column=0, sticky="w")
             var = tk.StringVar(value=value)
@@ -107,28 +115,107 @@ class ExperimentsTab(ttk.Frame):
             "Check the policies to include in new experiments. Select at least one.",
         ]
         for row, hint in enumerate(hints, start=1):
-            options = {"text": hint} if isinstance(hint, str) else {"textvariable": hint}
+            options = (
+                {"text": hint} if isinstance(hint, str) else {"textvariable": hint}
+            )
             ttk.Label(form, wraplength=410, **options).grid(
                 row=row, column=2, sticky="w", padx=12, pady=3
             )
 
+        service = ttk.LabelFrame(
+            form, text="Return probabilities and duration changes", padding=5
+        )
+        service.grid(row=12, columnspan=3, sticky="ew")
+        self.profile = tk.StringVar(value="balanced")
+        selector = ttk.Combobox(
+            service,
+            values=list(PROFILES),
+            state="readonly",
+            textvariable=self.profile,
+            width=18,
+        )
+        selector.grid(row=0, column=0, padx=5)
+        self.service_fields = []
+        for index, label in enumerate(
+            (
+                "Early probability",
+                "Late probability",
+                "Early min",
+                "Early max",
+                "Late min",
+                "Late max",
+            )
+        ):
+            variable = tk.StringVar()
+            self.service_fields.append(variable)
+            ttk.Label(service, text=label).grid(row=0, column=index + 1, padx=5)
+            ttk.Entry(service, textvariable=variable, width=9).grid(
+                row=1, column=index + 1
+            )
+        ttk.Label(
+            service,
+            text="Use fractions. Blank late bounds use workload defaults. Legacy draws a late probability per request.",
+        ).grid(row=2, columnspan=7, sticky="w")
+        selector.bind("<<ComboboxSelected>>", self.load_profile)
+        self.load_profile()
+
         self.single_summary = tk.StringVar()
         self.all_summary = tk.StringVar()
-        for row, (label, action, summary) in enumerate((
-            ("Run selected scenario", self.generate, self.single_summary),
-            (f"Run all {len(SCENARIOS)} scenarios", lambda: self.generate(True), self.all_summary),
-        ), start=12):
-            ttk.Button(form, text=label, command=action).grid(row=row, column=0, sticky="ew", pady=4)
+        for row, (label, action, summary) in enumerate(
+            (
+                ("Run selected scenario", self.generate, self.single_summary),
+                (
+                    f"Run all {len(SCENARIOS)} scenarios",
+                    lambda: self.generate(True),
+                    self.all_summary,
+                ),
+            ),
+            start=13,
+        ):
+            ttk.Button(form, text=label, command=action).grid(
+                row=row, column=0, sticky="ew", pady=4
+            )
             ttk.Label(form, textvariable=summary, wraplength=650).grid(
                 row=row, column=1, columnspan=2, sticky="w", padx=10
             )
-        for variable in (self.inputs[1], self.settings["Workload"], *self.policy_checks.values()):
+        for variable in (
+            self.inputs[1],
+            self.settings["Workload"],
+            *self.policy_checks.values(),
+        ):
             variable.trace_add("write", self.update_summary)
         self.update_summary()
         self.progress = ttk.Progressbar(self, mode="determinate")
         self.progress.pack(fill="x", pady=(0, 4))
         self.status = tk.StringVar()
         ttk.Label(self, textvariable=self.status).pack(anchor="w")
+
+    def load_profile(self, event=None):
+        early, late = PROFILES[self.profile.get()]
+        for field, value in zip(
+            self.service_fields, (early, late, 0.1, 0.4, None, None)
+        ):
+            field.set("" if value is None else str(value))
+
+    def service_options(self):
+        profile = self.profile.get()
+        early, late, low, high, minimum, maximum = [
+            v.get().strip() for v in self.service_fields
+        ]
+        early = float(early)
+        late = None if profile == "legacy" and not late else float(late)
+        reduction = (float(low), float(high))
+        magnitude = (float(minimum), float(maximum)) if minimum or maximum else None
+        validate_service(
+            early, 0.85 if late is None else late, reduction, magnitude or (0.1, 0.4)
+        )
+        return dict(
+            profile=profile,
+            early_probability=early,
+            probability=late,
+            reduction=reduction,
+            magnitude=magnitude,
+        )
 
     def selected_policies(self):
         return [name for name, checked in self.policy_checks.items() if checked.get()]
@@ -143,7 +230,11 @@ class ExperimentsTab(ttk.Frame):
             days = 0
         for summary, name, count in (
             (self.single_summary, workload.capitalize(), days),
-            (self.all_summary, "Controlled study across all workloads", days * len(SCENARIOS)),
+            (
+                self.all_summary,
+                "Controlled study across all workloads",
+                days * len(SCENARIOS),
+            ),
         ):
             text = name
             if not policies:
@@ -186,6 +277,7 @@ class ExperimentsTab(ttk.Frame):
             messagebox.showerror("Experiment settings", str(exc))
             return
         try:
+            options = self.service_options()
             settings = {k: v.get() for k, v in self.settings.items()}
             w, s, i = map(float, settings["Weights"].split())
             config = replace(
@@ -223,6 +315,7 @@ class ExperimentsTab(ttk.Frame):
                 horizon=horizon,
                 machines=machines,
                 opening=opening,
+                **options,
             ),
             days=len(patterns) * repetitions,
         )

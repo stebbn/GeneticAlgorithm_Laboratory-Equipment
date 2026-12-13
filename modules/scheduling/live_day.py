@@ -102,8 +102,8 @@ class LiveDay:
         if actual is None:
             rng = np.random.default_rng([self.seed, 1, r.id])
             actual = int(durations(r, rng, 1)[0])
-        if actual < r.duration:
-            raise ValueError("Realized service must cover estimated duration")
+        if actual < 1 or (not self.queue and actual < r.duration):
+            raise ValueError("Invalid realized service duration")
 
         self.actual[r.id] = actual
         self.requests[r.id] = self.waiting[r.id] = r

@@ -28,9 +28,35 @@ FCFS orders by arrival and request ID. SPT orders by estimate with FCFS ties. Ag
 
 GA-Wait preserves the original saved-wait score and its completion tie-break. GA-Fair maximizes the negative of a weighted cost. For each sampled scenario, W is mean final wait divided by the operating period H, S is the mean of (max(0, wait - threshold) / max(1, H - threshold)) squared, and I is the fraction failing to finish. GA-Fair averages 0.45 W + 0.35 S + 0.20 I over scenarios. A request already waiting 110 minutes that waits another 40 is scored at 150 minutes. Random uses the same scoring code. The GA starts with FCFS, SPT, Aging-SPT and random permutations, and uses tournament selection, order crossover, swap mutation and elitism. The queue defaults are population 10, eight generations and 12 samples.
 
-Each decision reuses request-specific samples and caches permutation scores. For an occupied machine, the optimizer knows the request, start and elapsed time. It samples the service distribution conditional on still being busy. Future arrivals and actual service times stay in the simulator. The optimizer searches jobs individually feasible under estimated availability. Remaining requests contribute waiting through closing and incompletion to the fair score. GA-Wait retains the historical fixed-machine projection. GA-Fair and Random simulate compatible machine availability in each sample. A comparison to GA-Wait therefore measures the revised evaluator as a whole.
+Each decision reuses request-specific samples and caches permutation scores. For an occupied machine, the optimizer knows the request, start and elapsed time. It samples the service distribution conditional on still being busy. Future arrivals and actual service times stay in the simulator. New queue studies use the same per-sample machine assignment for GA-Wait, GA-Fair and Random. A running machine can become available as early as the next minute. The simulator still requires the job estimate to fit at actual dispatch. Legacy sessions use their historical projection and overrun probabilities.
 
 Random first measures the number of distinct permutations evaluated by a GA on its own current queue, then spends that budget on seeded and random permutations. Its calibration time is exported separately. Add calibration to scheduling seconds to measure online deployment cost. Different policies can reach different states and budgets. Timing varies with hardware and concurrent processes.
+
+## Equipment returns
+
+New live days and experiments default to balanced uncertainty. A 60-minute estimate can return early in 36–54 minutes, on time in 60, or late in 66–84 under ordinary bounds. One outcome draw selects the branch. The normal probability is the remainder after early and late probabilities. Durations round up to whole minutes with a minimum of one. Counts use the realized difference, so very short reductions can round to normal. These probabilities are synthetic assumptions.
+
+| Profile | Early | Normal | Late |
+|---|---:|---:|---:|
+| original | 0% | 70% | 30% |
+| balanced | 20% | 50% | 30% |
+| symmetric | 25% | 50% | 25% |
+| early-dominant | 40% | 40% | 20% |
+| overrun-dominant | 10% | 40% | 50% |
+| deterministic | 0% | 100% | 0% |
+| legacy | 0% | remainder | 15–35% per request, 55–85% under uncertain demand |
+
+Select a preset in Experiments and edit the fractions if needed. CLI overrides are `--early-probability`, `--probability` (late), `--reduction MIN MAX` and `--magnitude MIN MAX`. Default early and ordinary late fractions are 0.10 to 0.40. The session stores each request's exact parameters and realized service. The optimizer uses the public parameters and elapsed time, conditioning on service still running. Early completion frees equipment immediately.
+
+To repeat the paired experiment, run these commands with the same seed and day count. Replace the two paths in the final command with the printed run directories, in order.
+
+```powershell
+python -m modules.experiments.study full --profile original --workers 8
+python -m modules.experiments.study full --profile balanced --workers 8
+python -m modules.experiments.profiles ORIGINAL_RUN REVISED_RUN
+```
+
+Open the revised run in Results for profile comparison CSV and PNG files. Service metrics prefixed `generated_` cover every arrival, repeated for each policy. Count each day only once when pooling inputs. The `observed_` metrics cover completed service. Unfinished jobs contribute only their occupied minutes to utilization. Signed error is actual minus estimated minutes. Saved and additional minutes sum negative and positive deviations separately. The request log reveals actual duration and return category on completion.
 
 ## Experiment speed
 
@@ -49,13 +75,13 @@ python -m modules.experiments.study sensitivity --scenarios mixed --days 3
 python -m modules.experiments.study --help
 ```
 
-Quick runs two matched days per condition. Full runs 30 independent days in each of six conditions. The study uses an eight-hour day, two printers, one microscope and one workstation. Uniform, mixed-duration and uncertain workloads each have 40 arrivals. High demand doubles that count and low demand quarters it. The stress test releases the long group at opening and continues with short arrivals. It is a targeted test of postponement. Users can set the arrival count and horizon (hence the average arrival rate), capacity, duration range, short fraction, overrun probability and magnitude, search budget, policies and seed. Each policy receives identical realized service on its replay. Scenario E increases both overrun probability and magnitude.
+Quick runs two matched days per condition. Full runs 30 independent days in each of six conditions. The study uses an eight-hour day, two printers, one microscope and one workstation. Uniform, mixed-duration and uncertain workloads each have 40 arrivals. High demand doubles that count and low demand quarters it. The stress test releases the long group at opening and continues with short arrivals. It is a targeted test of postponement. Users can set the arrival count and horizon (hence the average arrival rate), capacity, duration range, short fraction, overrun probability and magnitude, search budget, policies and seed. Each policy receives identical realized service on its replay. The uncertain workload increases the default late fraction range to 20–85%. Its late probability follows the selected profile.
 
 The primary comparison fixes the requested balanced weights before evaluating held-out seeds beginning at 1000000. Development starts at 171. Sensitivity replays the same development days for four weight combinations, thresholds 60, 90, 120 and 180, and aging constants 30, 60 and 120. Each alternative changes one parameter family. Only distinct seeds count as independent days. Weights and the 120-minute threshold are experimental assumptions. For historical sessions shorter than 121 minutes the implicit threshold is H-1. An explicitly specified threshold must be below H.
 
 ## Results and methodology
 
-Each run gets a new directory in `docs/results/research/runs`. Per-day folders store replayable session JSON and policy events. Additive queue-session fields preserve duration bounds and evaluator settings. Protocol version 3 identifies revised research outputs.
+Each run gets a new directory in `docs/results/research/runs`. Per-day folders store replayable session JSON and policy events. Additive queue-session fields preserve duration bounds and evaluator settings. Protocol version 4 adds service outcome statistics. Session version 2 accepts optional early-return fields. Missing fields imply zero early probability and the historical GA-Wait decoder.
 
 | Output | Contents |
 |---|---|

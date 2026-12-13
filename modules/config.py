@@ -13,6 +13,7 @@ class GAConfig:
     elite_count: int = 1
 
     monte_carlo_runs: int = 40
+    shared_projection: bool = True
     threshold: float | None = None
     wait_weight: float = 0.45
     starvation_weight: float = 0.35
