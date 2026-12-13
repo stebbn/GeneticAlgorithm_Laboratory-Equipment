@@ -51,3 +51,33 @@ class Reservation:
 class Schedule:
     reservations: tuple[Reservation, ...]
     unscheduled: tuple[Request, ...]
+
+
+@dataclass(frozen=True)
+class Arrival:
+    id: int
+    arrival: int
+    equipment: str
+    duration: int
+    deadline: int
+    urgency: int
+    overrun_probability: float
+
+
+@dataclass(frozen=True)
+class QueueRequest:
+    id: int
+    arrival: int
+    equipment: str
+    duration: int
+    overrun_probability: float
+    overrun_min: float = 0.10
+    overrun_max: float = 0.40
+
+
+@dataclass(frozen=True)
+class Slot:
+    request: Arrival | QueueRequest
+    machine: Machine
+    start: int
+    end: int

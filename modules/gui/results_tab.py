@@ -1,12 +1,19 @@
 import csv
+import json
 import re
 import shutil
 import tkinter as tk
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from tkinter import messagebox, simpledialog, ttk
+from tkinter import filedialog, messagebox, ttk
+from uuid import uuid4
 
-from modules.config import RESULTS
+from modules.experiments.exports import load_json
+from modules.experiments.sessions import snapshot
+from modules.scheduling.live_day import LiveDay
+from modules.scheduling.models import Lab
+
+from .table import Table
 
 
 def destination(root, name):
@@ -44,112 +51,171 @@ def export_run(source, target):
 
 
 class ResultsTab(ttk.Frame):
-    def __init__(self, parent):
+    def __init__(self, parent, workspace):
         super().__init__(parent, padding=8)
-        self.source = None
-        self.paths = {}
-        self.name = tk.StringVar()
-        controls = ttk.Frame(self)
-        controls.pack(fill="x")
-        self.selector = ttk.Combobox(
-            controls, state="readonly", textvariable=self.name, width=54
+        self.workspace = workspace
+        bar = ttk.Frame(self)
+        bar.pack(fill="x")
+        self.file = tk.StringVar(value="policy_metrics.csv")
+        choices = (
+            "policy_metrics.csv",
+            "paired_differences.csv",
+            "requests.csv",
+            "service_outcomes.csv",
         )
-        self.selector.pack(side="left")
-        self.selector.bind("<<ComboboxSelected>>", lambda event: self.show())
-        self.button = ttk.Button(
-            controls, text="Export results", command=self.export, state="disabled"
+        self.picker = picker = ttk.Combobox(
+            bar, values=choices, textvariable=self.file, state="readonly"
         )
-        self.button.pack(side="right")
-        self.panel = ttk.Frame(self)
-        self.panel.pack(fill="both", expand=True, pady=8)
-
-    def load(self, directory):
-        self.source = directory
-        self.paths = {}
-        for path in sorted(directory.rglob("*")):
-            if path.suffix not in (".png", ".csv", ".txt"):
-                continue
-            label = path.relative_to(directory).as_posix()
-            if (
-                path.parent == directory
-                and path.suffix == ".csv"
-                and (
-                    path.stem.endswith(("_timetable", "_unscheduled"))
-                    or path.stem in ("demo_requests", "ga_fitness")
-                )
-            ):
-                continue
-            if path.parent == directory and path.suffix == ".png":
-                if path.stem in ("ga_gantt", "fcfs_gantt", "ga_fitness"):
-                    label = "Trial 000 / " + label
-            self.paths[label] = path
-        self.selector.configure(values=list(self.paths))
-        self.name.set(
-            "comparison_mean.csv"
-            if "comparison_mean.csv" in self.paths
-            else "test_results.csv"
-        )
-        self.button.configure(state="normal")
-        self.show()
-
-    def show(self):
-        for child in self.panel.winfo_children():
-            child.destroy()
-        path = self.paths[self.name.get()]
-        if path.suffix == ".png":
-            from PIL import Image, ImageTk
-
-            with Image.open(path) as img:
-                img.thumbnail(
-                    (
-                        max(self.winfo_width() - 40, 700),
-                        max(self.winfo_height() - 80, 400),
-                    )
-                )
-                self.image = ImageTk.PhotoImage(img)
-            ttk.Label(self.panel, image=self.image).pack()
-            return
-        if path.suffix == ".txt":
-            from tkinter.scrolledtext import ScrolledText
-
-            box = ScrolledText(self.panel)
-            box.pack(fill="both", expand=True)
-            box.insert("1.0", path.read_text(encoding="utf-8"))
-            box.configure(state="disabled")
-            return
-        with path.open(encoding="utf-8", newline="") as stream:
-            reader = csv.reader(stream)
-            columns = next(reader)
-            grid = ttk.Treeview(self.panel, columns=columns, show="headings")
-            for key in columns:
-                grid.heading(key, text=key)
-                grid.column(key, width=max(100, len(key) * 8))
-            for row in reader:
-                grid.insert("", "end", values=row)
-        for orient, side, fill in (
-            ("horizontal", "bottom", "x"),
-            ("vertical", "right", "y"),
+        picker.pack(side="left")
+        picker.bind("<<ComboboxSelected>>", lambda _: self.show_results())
+        for title, action in (
+            ("Open run…", self.open_run),
+            ("Replay run", self.replay_run),
+            ("Export run…", self.export_results),
         ):
-            axis = fill
-            scroll = ttk.Scrollbar(
-                self.panel, orient=orient, command=getattr(grid, axis + "view")
-            )
-            grid.configure(**{axis + "scrollcommand": scroll.set})
-            scroll.pack(side=side, fill=fill)
-        grid.pack(fill="both", expand=True)
+            ttk.Button(bar, text=title, command=action).pack(side="left")
+        self.graph = ttk.Label(self, anchor="center")
+        self.graph_overview = ttk.Frame(self)
+        self.graph_overview.pack(fill="x")
+        self.overview_run = None
+        self.result_table = Table(self)
 
-    def export(self):
-        name = simpledialog.askstring(
-            "Export results", "Folder name under results/", parent=self
-        )
-        if name is None:
+    def show_graph_overview(self):
+        from PIL import Image, ImageTk
+
+        if self.overview_run != self.workspace.result:
+            for widget in self.graph_overview.winfo_children():
+                widget.destroy()
+            for name in ("waiting_time.png", "service_outcomes.png"):
+                path = self.workspace.result / name
+                if not path.is_file():
+                    continue
+                with Image.open(path) as source:
+                    source.thumbnail(
+                        (
+                            min(
+                                520,
+                                max(220, self.workspace.root.winfo_width() // 2 - 32),
+                            ),
+                            260,
+                        ),
+                        Image.Resampling.LANCZOS,
+                    )
+                    image = ImageTk.PhotoImage(source)
+                button = ttk.Button(
+                    self.graph_overview,
+                    image=image,
+                    command=lambda filename=name: self.select_result(filename),
+                )
+                button.image = image
+                button.pack(side="left", expand=True)
+            self.overview_run = self.workspace.result
+        self.graph_overview.pack(fill="x", before=self.result_table)
+
+    def select_result(self, filename):
+        self.file.set(filename)
+        self.show_results()
+
+    def show_results(self):
+        if self.workspace.result:
+            files = sorted(
+                p.name
+                for p in self.workspace.result.iterdir()
+                if p.suffix in (".csv", ".png")
+            )
+            self.picker.configure(values=files)
+            if self.file.get().endswith(".png"):
+                from PIL import Image, ImageTk
+
+                with Image.open(self.workspace.result / self.file.get()) as source:
+                    preview = source.copy()
+                preview.thumbnail(
+                    (
+                        max(400, self.workspace.root.winfo_width() - 60),
+                        max(300, self.workspace.root.winfo_height() - 140),
+                    ),
+                    Image.Resampling.LANCZOS,
+                )
+                self.preview_image = ImageTk.PhotoImage(preview)
+                self.graph.configure(image=self.preview_image)
+                self.graph_overview.pack_forget()
+                self.result_table.pack_forget()
+                self.graph.pack(fill="both", expand=True)
+                return
+            self.graph.pack_forget()
+            self.result_table.pack(fill="both", expand=True)
+            self.show_graph_overview()
+            with (self.workspace.result / self.file.get()).open(
+                encoding="utf-8-sig", newline=""
+            ) as stream:
+                reader = csv.DictReader(stream)
+                self.result_table.show(reader.fieldnames, reader)
+
+    def open_run(self):
+        path = filedialog.askdirectory(initialdir=self.workspace.storage / "runs")
+        if not path:
             return
-        try:
-            target = destination(RESULTS, name)
-            if messagebox.askokcancel(
-                "Export results", f"Save this run to\n{target}?", parent=self
-            ):
-                export_run(self.source, target)
-                messagebox.showinfo("Export complete", str(target), parent=self)
-        except (ValueError, OSError) as error:
-            messagebox.showerror("Export results", str(error), parent=self)
+        folder = Path(path)
+        if not (folder / "policy_metrics.csv").is_file():
+            # Import earlier rolling JSON runs using the archived per-request truth.
+            if (folder / "arrivals.json").is_file():
+                from modules.config import GAConfig
+                from modules.scheduling.rolling import Arrival
+
+                def legacy():
+                    cfg = json.loads(load_json(folder / "configuration.json"))
+                    trace = [
+                        (Arrival(**a["request"]), a["actual_minutes"])
+                        for a in json.loads(load_json(folder / "arrivals.json"))
+                    ]
+                    lab = Lab.from_counts(
+                        cfg["machines"], cfg["closing"] - cfg["opening"]
+                    )
+                    day = LiveDay(
+                        lab,
+                        cfg["opening"],
+                        cfg["seed"],
+                        "GA",
+                        GAConfig(**cfg["ga"]),
+                        trace,
+                    )
+                    day.advance(day.closing)
+                    return [snapshot(day, uuid4().hex, len(trace))]
+
+                self.workspace.submit(legacy)
+            else:
+                messagebox.showerror(
+                    "Open run", "Choose a rolling research run directory."
+                )
+            return
+        self.workspace.result = folder
+        self.file.set(
+            "comparison.csv"
+            if (self.workspace.result / "comparison.csv").exists()
+            else "policy_metrics.csv"
+        )
+        self.show_results()
+
+    def replay_run(self):
+        if self.workspace.result:
+            paths = sorted(self.workspace.result.glob("*/session.json"))
+            if paths:
+                self.workspace.submit(
+                    lambda: (json.loads(load_json(p)) for p in paths), days=len(paths)
+                )
+
+    def export_results(self):
+        if self.workspace.result:
+            parent = filedialog.askdirectory()
+            if parent:
+                if (
+                    Path(parent)
+                    .resolve()
+                    .is_relative_to(self.workspace.result.resolve())
+                ):
+                    messagebox.showerror("Export", "Choose a folder outside this run.")
+                    return
+                export_run(
+                    self.workspace.result,
+                    destination(Path(parent), self.workspace.result.name),
+                )

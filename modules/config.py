@@ -2,14 +2,6 @@ from dataclasses import dataclass
 
 
 @dataclass(frozen=True)
-class Weights:
-    alpha: float = 0.25
-    beta: float = 0.25
-    gamma: float = 0.25
-    delta: float = 0.25
-
-
-@dataclass(frozen=True)
 class GAConfig:
     population_size: int = 30
     generations: int = 50
@@ -21,6 +13,39 @@ class GAConfig:
     elite_count: int = 1
 
     monte_carlo_runs: int = 40
+    threshold: float | None = None
+    wait_weight: float = 0.45
+    starvation_weight: float = 0.35
+    incomplete_weight: float = 0.20
+    aging_constant: float = 60
+    short_boundary: int = 45
+    long_boundary: int = 90
+
+    def prolonged_threshold(self, horizon):
+        threshold = min(120, horizon - 1) if self.threshold is None else self.threshold
+        if not 0 <= threshold < horizon:
+            raise ValueError(
+                "Threshold must be nonnegative and below operating minutes"
+            )
+        return threshold
+
+    def __post_init__(self):
+        from math import isclose, isfinite
+
+        weights = (self.wait_weight, self.starvation_weight, self.incomplete_weight)
+        if min(weights) < 0 or not isclose(sum(weights), 1):
+            raise ValueError("Objective weights must be nonnegative and sum to one")
+        if (
+            not isfinite(self.aging_constant)
+            or self.aging_constant <= 0
+            or not 0 < self.short_boundary <= self.long_boundary
+        ):
+            raise ValueError("Invalid aging constant or duration boundaries")
+
+    def band(self, duration):
+        if duration < self.short_boundary:
+            return "short"
+        return "long" if duration > self.long_boundary else "medium"
 
 
 CAPACITIES = {
@@ -39,8 +64,6 @@ DISRUPTIONS = {
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-RESULTS = ROOT / "results"
+RESULTS = ROOT / "docs" / "results"
 LAB_MINUTES = 480
-DEADLINES = (90, 480)
-VOLUMES = (20, 40, 60)
 QUICK_GA = GAConfig(population_size=10, generations=8, monte_carlo_runs=12)
